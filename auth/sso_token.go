@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// ImportFromSsoToken 从 SSO Token (x-amz-sso_authn) 导入账号
+// ImportFromSsoToken imports an account using an x-amz-sso_authn SSO token.
 func ImportFromSsoToken(bearerToken, region string) (accessToken, refreshToken, clientID, clientSecret string, expiresIn int, err error) {
 	if region == "" {
 		region = "us-east-1"
@@ -21,43 +21,43 @@ func ImportFromSsoToken(bearerToken, region string) (accessToken, refreshToken, 
 	portalBase := "https://portal.sso.us-east-1.amazonaws.com"
 	startUrl := "https://view.awsapps.com/start"
 
-	// 1. 注册 OIDC 客户端
+	// 1. Register OIDC client
 	clientID, clientSecret, err = registerDeviceClient(oidcBase, startUrl)
 	if err != nil {
 		return "", "", "", "", 0, fmt.Errorf("注册客户端失败: %w", err)
 	}
 
-	// 2. 发起设备授权
+	// 2. Initiate device authorization
 	deviceCode, userCode, interval, err := startDeviceAuth(oidcBase, clientID, clientSecret, startUrl)
 	if err != nil {
 		return "", "", "", "", 0, fmt.Errorf("设备授权失败: %w", err)
 	}
 
-	// 3. 验证 Bearer Token
+	// 3. Verify bearer token
 	if err := verifyBearerToken(portalBase, bearerToken); err != nil {
 		return "", "", "", "", 0, fmt.Errorf("Token 验证失败: %w", err)
 	}
 
-	// 4. 获取设备会话令牌
+	// 4. Obtain device session token
 	deviceSessionToken, err := getDeviceSessionToken(portalBase, bearerToken)
 	if err != nil {
 		return "", "", "", "", 0, fmt.Errorf("获取设备会话失败: %w", err)
 	}
 
-	// 5. 接受用户代码
+	// 5. Accept user code
 	deviceContext, err := acceptUserCode(oidcBase, userCode, deviceSessionToken)
 	if err != nil {
 		return "", "", "", "", 0, fmt.Errorf("接受用户代码失败: %w", err)
 	}
 
-	// 6. 批准授权
+	// 6. Approve authorization
 	if deviceContext != nil {
 		if err := approveAuth(oidcBase, deviceContext, deviceSessionToken); err != nil {
 			return "", "", "", "", 0, fmt.Errorf("批准授权失败: %w", err)
 		}
 	}
 
-	// 7. 轮询获取 Token
+	// 7. Poll for token
 	accessToken, refreshToken, expiresIn, err = pollForToken(oidcBase, clientID, clientSecret, deviceCode, interval)
 	if err != nil {
 		return "", "", "", "", 0, fmt.Errorf("获取 Token 失败: %w", err)
@@ -300,9 +300,9 @@ func pollForToken(oidcBase, clientID, clientSecret, deviceCode string, interval 
 	}
 }
 
-// GetUserInfo 获取用户信息
+// GetUserInfo retrieves user info using the account token.
 func GetUserInfo(accessToken string) (email, userID string, err error) {
-	// 调用 Kiro API 获取用量信息（包含用户信息）
+	// Call Kiro API to fetch usage limits (which includes user info)
 	url := "https://q.us-east-1.amazonaws.com/getUsageLimits?origin=AI_EDITOR&resourceType=AGENTIC_REQUEST&isEmailRequired=true"
 
 	req, _ := http.NewRequest("GET", url, nil)
@@ -332,7 +332,7 @@ func GetUserInfo(accessToken string) (email, userID string, err error) {
 	return result.UserInfo.Email, result.UserInfo.UserID, nil
 }
 
-// GenerateAccountID 生成账号 ID
+// GenerateAccountID generates a unique account ID.
 func GenerateAccountID() string {
 	return uuid.New().String()
 }

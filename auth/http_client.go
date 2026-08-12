@@ -1,4 +1,4 @@
-// Package auth 提供认证相关功能的 HTTP 客户端
+// Package auth provides HTTP client utilities for authentication flows.
 package auth
 
 import (
@@ -9,13 +9,13 @@ import (
 	"time"
 )
 
-// 全局 HTTP 客户端存储，支持运行时代理重配置
+// Global HTTP client store with runtime proxy reconfiguration support.
 var httpClientStore atomic.Pointer[http.Client]
 
 // authProxyClientCache caches per-proxy auth HTTP clients.
 var authProxyClientCache sync.Map
 
-// httpClient 返回当前全局 auth HTTP 客户端
+// httpClient returns the current global auth HTTP client.
 func httpClient() *http.Client {
 	return httpClientStore.Load()
 }
@@ -41,7 +41,7 @@ func GetAuthClientForProxy(proxyURL string) *http.Client {
 	return client
 }
 
-// buildAuthTransport 构建带可选代理的 Transport
+// buildAuthTransport constructs an HTTP Transport with optional outbound proxy.
 func buildAuthTransport(proxyURL string) *http.Transport {
 	t := &http.Transport{
 		MaxIdleConns:        50,
@@ -61,7 +61,7 @@ func buildAuthTransport(proxyURL string) *http.Transport {
 	return t
 }
 
-// InitHttpClient 初始化（或重新初始化）auth 模块的全局 HTTP 客户端
+// InitHttpClient initializes (or reinitializes) the global auth HTTP client.
 func InitHttpClient(proxyURL string) {
 	client := &http.Client{
 		Timeout:   30 * time.Second,
