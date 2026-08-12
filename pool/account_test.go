@@ -325,3 +325,104 @@ func TestReloadDropsOverQuotaAccountWhenAllowOverUsageDisabled(t *testing.T) {
 		t.Fatalf("expected over-quota account to be dropped, got %q", got.ID)
 	}
 }
+
+func TestGetModelListAndGetNextForModel(t *testing.T) {
+	future := time.Now().Unix() + 3600
+	p := newTestPool(
+		config.Account{ID: "a1", AuthMethod: "social", Enabled: true, AccessToken: "tok", ExpiresAt: future},
+		config.Account{ID: "a2", AuthMethod: "social", Enabled: true, AccessToken: "tok", ExpiresAt: future},
+	)
+
+	// No model list yet — optimistic routing, both accounts are valid
+	got := p.GetNextForModel("claude-sonnet-4")
+	if got == nil {
+		t.Fatal("GetNextForModel should return an account when no model list is cached")
+	}
+
+	// Cache models: a1 supports the model, a2 does not
+	p.SetModelList("a1", []string{"claude-sonnet-4", "claude-opus-4"})
+	p.SetModelList("a2", []string{"claude-opus-4"})
+
+	list := p.GetModelList("a1")
+	if len(list) != 2 {
+		t.Fatalf("GetModelList: expected 2 models, got %d", len(list))
+	}
+
+	// GetNextForModel should now only return a1 for claude-sonnet-4
+	for i := 0; i < 10; i++ {
+		acc := p.GetNextForModel("claude-sonnet-4")
+		if acc == nil {
+			t.Fatal("GetNextForModel returned nil")
+		}
+		if acc.ID != "a1" {
+			t.Fatalf("GetNextForModel for claude-sonnet-4: expected a1, got %s", acc.ID)
+		}
+	}
+}
+
+func TestGetByID(t *testing.T) {
+	future := time.Now().Unix() + 3600
+	p := newTestPool(
+		config.Account{ID: "x1", AuthMethod: "social", Enabled: true, AccessToken: "tok", ExpiresAt: future},
+	)
+
+	got := p.GetByID("x1")
+	if got == nil || got.ID != "x1" {
+		t.Fatalf("GetByID(x1): expected account, got %v", got)
+	}
+
+	if got := p.GetByID("nonexistent"); got != nil {
+		t.Fatalf("GetByID(nonexistent): expected nil, got %v", got)
+	}
+}
+
+func TestRecordSuccessAndRecordError(t *testing.T) {
+	future := time.Now().Unix() + 3600
+	p := newTestPool(
+		config.Account{ID: "s1", AuthMethod: "social", Enabled: true, AccessToken: "tok", ExpiresAt: future},
+		config.Account{ID: "s2", AuthMethod: "social", Enabled: true, AccessToken: "tok", ExpiresAt: future},
+	)
+
+	// After 3 errors on s1, s2 should be preferred
+	p.RecordError("s1", false)
+	p.RecordError("s1", false)
+	p.RecordError("s1", false)
+
+	// GetNext should return s2 (s1 is in cooldown)
+	for i := 0; i < 5; i++ {
+		acc := p.GetNext()
+		if acc == nil {
+			t.Fatal("expected account from non-cooled-down pool")
+		}
+		if acc.ID == "s1" {
+			t.Fatal("expected s1 to be skipped (in cooldown), but it was returned")
+		}
+	}
+
+	// RecordSuccess on s1 should clear cooldown, making s1 available again
+	p.RecordSuccess("s1")
+	found := false
+	for i := 0; i < 10; i++ {
+		if acc := p.GetNext(); acc != nil && acc.ID == "s1" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("expected s1 to be available after RecordSuccess cleared cooldown")
+	}
+}
+
+func TestMarkOverLimit(t *testing.T) {
+	future := time.Now().Unix() + 3600
+	p := newTestPool(
+		config.Account{ID: "ol1", AuthMethod: "social", Enabled: true, AccessToken: "tok", ExpiresAt: future},
+	)
+
+	p.MarkOverLimit("ol1")
+	// After MarkOverLimit the account should not be immediately available
+	acc := p.GetNext()
+	if acc != nil {
+		t.Fatalf("expected nil after MarkOverLimit, got %v", acc.ID)
+	}
+}
