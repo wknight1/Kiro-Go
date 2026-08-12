@@ -7,9 +7,9 @@ BUILD_FLAGS := -ldflags="-s -w"
 build:
 	go build $(BUILD_FLAGS) -o $(BINARY) .
 
-## test: 테스트 실행
+## test: 테스트 실행 (race detector 포함)
 test:
-	go test -count=1 ./...
+	go test -race -count=1 ./...
 
 ## test-race: race detector 포함 테스트 (알려진 레이스 조건 주의)
 test-race:

@@ -270,7 +270,9 @@ var (
 // Init initializes the configuration system with the specified file path.
 // If the file doesn't exist, a default configuration is created.
 func Init(path string) error {
+	cfgLock.Lock()
 	cfgPath = path
+	cfgLock.Unlock()
 	return Load()
 }
 
@@ -346,11 +348,13 @@ func Load() error {
 	return nil
 }
 
-// saveLocked persists cfg to disk. Caller MUST already hold cfgLock.
-// This is identical to Save() (which does not take the lock either) but is named
-// distinctly so call sites that already hold cfgLock are explicit about it.
+// saveLocked persists cfg to disk. Caller MUST already hold cfgLock (write lock).
 func saveLocked() error {
-	return Save()
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(cfgPath, data, 0600)
 }
 
 // newUUID returns a UUID v4 string. Defined here to avoid pulling extra deps in this file.
@@ -359,7 +363,9 @@ func newUUID() string {
 }
 
 // Save persists the current configuration to the JSON file.
-// Uses indented formatting for human readability.
+// Must be called while holding cfgLock (write). Most callers obtain the lock
+// before mutating cfg and then call Save() at the end of the locked section.
+// saveLocked() is an alias for call sites where the naming makes the invariant explicit.
 func Save() error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
