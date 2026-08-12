@@ -16,7 +16,7 @@ If this project helps you, a Star would mean a lot.
 - Multi-account pool with round-robin load balancing
 - Auto token refresh, SSE streaming, Web admin panel
 - Multiple auth: AWS Builder ID, IAM Identity Center (Enterprise SSO), Microsoft Enterprise SSO, SSO Token, local cache, credentials JSON, Kiro API Key
-- Usage tracking, account import/export, i18n (CN / EN / VI)
+- Usage tracking, account import/export, i18n (CN / EN / VI / KO)
 - Support configuring outbound proxy (SOCKS5 / HTTP)
 
 ## Quick Start

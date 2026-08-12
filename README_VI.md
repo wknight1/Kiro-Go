@@ -16,7 +16,7 @@ Nếu dự án này hữu ích với bạn, một Star sẽ rất có ý nghĩa.
 - Pool nhiều tài khoản với cân bằng tải round-robin
 - Tự làm mới token, SSE streaming, bảng quản trị Web
 - Nhiều cách xác thực: AWS Builder ID, IAM Identity Center (Enterprise SSO), Microsoft Enterprise SSO, SSO Token, cache cục bộ, credentials JSON, Kiro API Key
-- Theo dõi mức dùng, nhập/xuất tài khoản, đa ngôn ngữ (CN / EN / VI)
+- Theo dõi mức dùng, nhập/xuất tài khoản, đa ngôn ngữ (CN / EN / VI / KO)
 - Hỗ trợ cấu hình proxy ra ngoài (SOCKS5 / HTTP)
 
 ## Bắt đầu nhanh
