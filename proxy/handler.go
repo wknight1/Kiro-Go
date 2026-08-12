@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2397,10 +2398,10 @@ func (h *Handler) ensureValidToken(account *config.Account) error {
 	return err
 }
 
-// ==================== 管理 API ====================
+// ==================== Admin API ====================
 
 func (h *Handler) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
-	// 验证密码
+	// Read password from header or cookie
 	password := r.Header.Get("X-Admin-Password")
 	if password == "" {
 		cookie, _ := r.Cookie("admin_password")
@@ -2409,7 +2410,9 @@ func (h *Handler) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if password != config.GetPassword() {
+	// Use constant-time comparison to prevent timing attacks
+	expected := config.GetPassword()
+	if subtle.ConstantTimeCompare([]byte(password), []byte(expected)) != 1 {
 		w.WriteHeader(401)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Unauthorized"})
 		return
