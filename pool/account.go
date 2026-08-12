@@ -423,7 +423,7 @@ func (p *AccountPool) UpdateCredentialState(
 	}
 }
 
-// Count 返回账号总数
+// Count returns the total number of accounts in the pool.
 func (p *AccountPool) Count() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -438,7 +438,7 @@ func (p *AccountPool) Count() int {
 	return len(seen)
 }
 
-// AvailableCount 返回可用账号数
+// AvailableCount returns the number of available (non-cooldown) accounts.
 func (p *AccountPool) AvailableCount() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -458,7 +458,7 @@ func (p *AccountPool) AvailableCount() int {
 	return count
 }
 
-// UpdateStats 更新账号统计
+// UpdateStats updates per-account runtime statistics asynchronously.
 func (p *AccountPool) UpdateStats(id string, tokens int, credits float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -494,7 +494,7 @@ func (p *AccountPool) UpdateStats(id string, tokens int, credits float64) {
 	}
 }
 
-// GetAllAccounts 获取所有账号副本
+// GetAllAccounts returns a snapshot copy of all accounts.
 func (p *AccountPool) GetAllAccounts() []config.Account {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

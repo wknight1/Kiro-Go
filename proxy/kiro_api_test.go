@@ -381,7 +381,7 @@ func TestKiroProfileRegionCandidatesExternalIncludesBothDataPlanes(t *testing.T)
 		}
 	}
 
-	// IAM Identity Center 계정: auth region(ap-southeast-2)이 default regions 앞에 추가됨
+	// IAM Identity Center account: auth region (ap-southeast-2) is prepended to default regions
 	awsAccount := &config.Account{AuthMethod: "idc", Region: "ap-southeast-2"}
 	got = kiroProfileRegionCandidates(awsAccount)
 	wantIdc := []string{"ap-southeast-2", "us-east-1", "eu-central-1"}
