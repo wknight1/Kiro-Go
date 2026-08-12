@@ -24,7 +24,7 @@ Nếu dự án này hữu ích với bạn, một Star sẽ rất có ý nghĩa.
 ### Docker Compose (Khuyến nghị)
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 mkdir -p data
 docker-compose up -d
@@ -39,13 +39,13 @@ docker run -d \
   -e ADMIN_PASSWORD=your_secure_password \
   -v /path/to/data:/app/data \
   --restart unless-stopped \
-  ghcr.io/quorinex/kiro-go:latest
+  ghcr.io/wknight1/kiro-go:latest
 ```
 
 ### Build từ mã nguồn
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 go build -o kiro-go .
 ./kiro-go

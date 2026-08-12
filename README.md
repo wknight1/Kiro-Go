@@ -6,7 +6,7 @@
 
 Convert Kiro accounts to OpenAI / Anthropic compatible API service.
 
-[English](README.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md)
+[English](README.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md) | [한국어](README_KO.md)
 
 If this project helps you, a Star would mean a lot.
 
@@ -24,7 +24,7 @@ If this project helps you, a Star would mean a lot.
 ### Docker Compose (Recommended)
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 mkdir -p data
 docker-compose up -d
@@ -39,13 +39,13 @@ docker run -d \
   -e ADMIN_PASSWORD=your_secure_password \
   -v /path/to/data:/app/data \
   --restart unless-stopped \
-  ghcr.io/quorinex/kiro-go:latest
+  ghcr.io/wknight1/kiro-go:latest
 ```
 
 ### Build from Source
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 go build -o kiro-go .
 ./kiro-go
