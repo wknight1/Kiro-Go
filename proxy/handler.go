@@ -2428,7 +2428,7 @@ func (h *Handler) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
 		h.apiAddAccount(w, r)
 	case path == "/accounts/batch" && r.Method == "POST":
 		h.apiBatchAccounts(w, r)
-	// models/refresh 必须在通用 /refresh 前匹配，否则会被误拦截
+	// models/refresh must be matched before the generic /refresh route to avoid interception
 	case path == "/accounts/models/refresh" && r.Method == "POST":
 		h.apiRefreshAllAccountsModels(w, r)
 	case strings.HasPrefix(path, "/accounts/") && strings.HasSuffix(path, "/models/refresh") && r.Method == "POST":
@@ -3474,7 +3474,10 @@ func (h *Handler) apiStartBuilderIdLogin(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		Region string `json:"region"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	// Region is optional; ignore EOF (empty body) and malformed JSON gracefully
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		req.Region = "" // use default region
+	}
 
 	session, err := auth.StartBuilderIdLogin(req.Region)
 	if err != nil {
@@ -4148,7 +4151,10 @@ func (h *Handler) apiTestAccount(w http.ResponseWriter, r *http.Request, id stri
 	var req struct {
 		Model string `json:"model"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	// Model is optional; ignore EOF (empty body) gracefully
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		req.Model = ""
+	}
 	if req.Model == "" {
 		req.Model = "claude-sonnet-4"
 	}
