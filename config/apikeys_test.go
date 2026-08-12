@@ -293,3 +293,22 @@ func TestGenerateApiKeyValueIsUnique(t *testing.T) {
 		t.Fatalf("expected non-trivial key length, got %q", a)
 	}
 }
+
+func TestHasApiKeys(t *testing.T) {
+	tmp := t.TempDir()
+	if err := Init(tmp + "/config.json"); err != nil {
+		t.Fatal(err)
+	}
+
+	if HasApiKeys() {
+		t.Fatal("expected no API keys on fresh config")
+	}
+
+	if _, err := AddApiKey(ApiKeyEntry{Key: "sk-test-haskeys", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if !HasApiKeys() {
+		t.Fatal("expected HasApiKeys to return true after adding a key")
+	}
+}
