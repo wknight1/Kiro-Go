@@ -141,6 +141,9 @@ func kiroProfileRegionCandidates(account *config.Account) []string {
 		// Profile ARN is authoritative. Account.Region is the authentication
 		// region and may not host an Amazon Q Developer profile.
 		add(regionFromProfileArn(account.ProfileArn))
+		// Also probe the account's auth region — for IAM Identity Center accounts
+		// the auth region and profile region are often the same (e.g. ap-northeast-2).
+		add(account.Region)
 	}
 	for _, region := range defaultKiroProfileRegions {
 		add(region)
