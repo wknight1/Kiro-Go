@@ -19,7 +19,6 @@ import (
 	"kiro-go/logger"
 	"kiro-go/pool"
 	"kiro-go/proxy"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,12 +34,14 @@ func main() {
 
 	// Ensure data directory exists
 	if err := os.MkdirAll(filepath.Dir(configPath), 0755); err != nil {
-		log.Fatalf("Failed to create data directory: %v", err)
+		fmt.Fprintf(os.Stderr, "ERROR: failed to create data directory: %v\n", err)
+		os.Exit(1)
 	}
 
 	// Load configuration
 	if err := config.Init(configPath); err != nil {
-		log.Fatalf("Failed to load config: %v", err)
+		fmt.Fprintf(os.Stderr, "ERROR: failed to load config: %v\n", err)
+		os.Exit(1)
 	}
 
 	// Initialize log level: LOG_LEVEL env var takes priority over config, defaulting to "info".
