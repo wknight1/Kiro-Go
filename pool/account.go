@@ -1,5 +1,5 @@
-// Package pool 账号池管理
-// 实现轮询负载均衡、错误冷却、Token 刷新
+// Package pool manages the account pool.
+// Implements weighted round-robin load balancing, error cooldown, and token refresh.
 package pool
 
 import (
@@ -12,15 +12,15 @@ import (
 
 const tokenRefreshSkewSeconds int64 = 120
 
-// AccountPool 账号池
+// AccountPool is the runtime account pool.
 type AccountPool struct {
 	mu            sync.RWMutex
 	accounts      []config.Account
 	totalAccounts int
 	currentIndex  uint64
-	cooldowns     map[string]time.Time       // 账号冷却时间
-	errorCounts   map[string]int             // 连续错误计数
-	modelLists    map[string]map[string]bool // accountID → set of modelIDs (from ListAvailableModels)
+	cooldowns     map[string]time.Time       // per-account cooldown expiry
+	errorCounts   map[string]int             // consecutive error count per account
+	modelLists    map[string]map[string]bool // accountID → set of available model IDs (from ListAvailableModels)
 }
 
 var (
@@ -28,7 +28,7 @@ var (
 	poolOnce sync.Once
 )
 
-// GetPool 获取全局账号池单例
+// GetPool returns the global singleton account pool.
 func GetPool() *AccountPool {
 	poolOnce.Do(func() {
 		pool = &AccountPool{
@@ -65,12 +65,12 @@ func (p *AccountPool) Reload() {
 	p.totalAccounts = len(enabled)
 }
 
-// GetNext 获取下一个可用账号（加权轮询）
+// GetNext returns the next available account using weighted round-robin.
 func (p *AccountPool) GetNext() *config.Account {
 	return p.GetNextExcluding(nil)
 }
 
-// GetNextExcluding 获取下一个可用账号（加权轮询），并跳过指定账号。
+// GetNextExcluding returns the next available account, skipping the specified one.
 func (p *AccountPool) GetNextExcluding(excluded map[string]bool) *config.Account {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -84,7 +84,7 @@ func (p *AccountPool) GetNextExcluding(excluded map[string]bool) *config.Account
 	n := len(p.accounts)
 	seen := make(map[string]bool)
 
-	// 加权轮询查找可用账号
+	// Weighted round-robin: find next available account
 	for i := 0; i < n; i++ {
 		idx := atomic.AddUint64(&p.currentIndex, 1) % uint64(n)
 		acc := &p.accounts[idx]
@@ -97,13 +97,13 @@ func (p *AccountPool) GetNextExcluding(excluded map[string]bool) *config.Account
 			continue
 		}
 
-		// 跳过冷却中的账号
+		// Skip accounts in cooldown
 		if cooldown, ok := p.cooldowns[acc.ID]; ok && now.Before(cooldown) {
 			seen[acc.ID] = true
 			continue
 		}
 
-		// 跳过即将过期的 Token
+		// Skip accounts with soon-to-expire tokens
 		if acc.ExpiresAt > 0 && time.Now().Unix() > acc.ExpiresAt-tokenRefreshSkewSeconds {
 			seen[acc.ID] = true
 			continue
@@ -118,7 +118,7 @@ func (p *AccountPool) GetNextExcluding(excluded map[string]bool) *config.Account
 		return acc
 	}
 
-		// 无可用账号，返回冷却时间最短的（排除额度用尽的，除非允许超额）
+		// No available accounts: return the one with the shortest cooldown (excluding quota-exhausted unless overusage allowed)
 	var best *config.Account
 	var earliest time.Time
 	for i := range p.accounts {
@@ -141,7 +141,7 @@ func (p *AccountPool) GetNextExcluding(excluded map[string]bool) *config.Account
 	return best
 }
 
-// SetModelList 缓存账号支持的模型集合（由 handler 在刷新后调用）
+// SetModelList caches the set of models supported by an account. Called by the handler after refresh.
 func (p *AccountPool) SetModelList(accountID string, modelIDs []string) {
 	set := make(map[string]bool, len(modelIDs))
 	for _, id := range modelIDs {
@@ -152,8 +152,8 @@ func (p *AccountPool) SetModelList(accountID string, modelIDs []string) {
 	p.mu.Unlock()
 }
 
-// GetModelList 返回该账号缓存的模型 ID 列表（供 admin API 使用）。
-// 若尚无缓存则返回空切片。
+// GetModelList returns the cached model ID list for an account (used by admin API).
+// Returns an empty slice if no cache exists yet.
 func (p *AccountPool) GetModelList(accountID string) []string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -168,24 +168,24 @@ func (p *AccountPool) GetModelList(accountID string) []string {
 	return ids
 }
 
-// accountHasModel 检查账号是否支持指定模型。
-// 若该账号尚无模型列表（冷启动），视为支持所有模型。
+// accountHasModel reports whether the account supports the given model.
+// Returns true when no model list is cached yet (optimistic cold-start).
 func (p *AccountPool) accountHasModel(accountID, model string) bool {
 	list, ok := p.modelLists[accountID]
 	if !ok || len(list) == 0 {
-		return true // 冷启动：列表未就绪，乐观放行
+		return true // cold start: model list not ready yet, optimistically allow
 	}
 	return list[strings.ToLower(strings.TrimSpace(model))]
 }
 
-// GetNextForModel 获取下一个支持指定模型的可用账号。
-// model 应为去掉 thinking 后缀的实际模型名。
-// 若无账号有该模型列表数据，行为与 GetNext 相同（乐观路由）。
+// GetNextForModel returns the next available account that supports the given model.
+// model should be the actual model name with any thinking suffix stripped.
+// Falls back to GetNext behavior when no account has model list data (optimistic routing).
 func (p *AccountPool) GetNextForModel(model string) *config.Account {
 	return p.GetNextForModelExcluding(model, nil)
 }
 
-// GetNextForModelExcluding 获取下一个支持指定模型的可用账号，并跳过指定账号。
+// GetNextForModelExcluding returns the next available account supporting the given model, skipping the specified one.
 func (p *AccountPool) GetNextForModelExcluding(model string, excluded map[string]bool) *config.Account {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -229,7 +229,7 @@ func (p *AccountPool) GetNextForModelExcluding(model string, excluded map[string
 		return acc
 	}
 
-	// fallback：找冷却时间最短且支持该模型的账号
+	// fallback: find the account with the shortest cooldown that supports the model
 	var best *config.Account
 	var earliest time.Time
 	for i := range p.accounts {
@@ -255,7 +255,7 @@ func (p *AccountPool) GetNextForModelExcluding(model string, excluded map[string
 	return best
 }
 
-// GetByID 根据 ID 获取账号
+// GetByID returns the account with the given ID.
 func (p *AccountPool) GetByID(id string) *config.Account {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -267,7 +267,7 @@ func (p *AccountPool) GetByID(id string) *config.Account {
 	return nil
 }
 
-// RecordSuccess 记录请求成功，清除冷却
+// RecordSuccess records a successful request and clears the cooldown.
 func (p *AccountPool) RecordSuccess(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -275,7 +275,7 @@ func (p *AccountPool) RecordSuccess(id string) {
 	p.errorCounts[id] = 0
 }
 
-// RecordError 记录请求错误，设置冷却
+// RecordError records a request error and sets a cooldown.
 func (p *AccountPool) RecordError(id string, isQuotaError bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -283,10 +283,10 @@ func (p *AccountPool) RecordError(id string, isQuotaError bool) {
 	p.errorCounts[id]++
 
 	if isQuotaError {
-		// 配额错误，冷却 1 小时
+		// Quota error: 1 hour cooldown
 		p.cooldowns[id] = time.Now().Add(time.Hour)
 	} else if p.errorCounts[id] >= 3 {
-		// 连续 3 次错误，冷却 1 分钟
+		// 3 consecutive errors: 1 minute cooldown
 		p.cooldowns[id] = time.Now().Add(time.Minute)
 	}
 }
@@ -381,7 +381,7 @@ func (p *AccountPool) MarkOverLimit(id string) {
 	p.Reload()
 }
 
-// UpdateToken 更新账号 Token
+// UpdateToken updates the account token.
 func (p *AccountPool) UpdateToken(id, accessToken, refreshToken string, expiresAt int64) {
 	p.UpdateCredentialState(nil, id, accessToken, refreshToken, expiresAt, "")
 }
@@ -423,7 +423,7 @@ func (p *AccountPool) UpdateCredentialState(
 	}
 }
 
-// Count 返回账号总数
+// Count returns the total number of accounts in the pool.
 func (p *AccountPool) Count() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -438,7 +438,7 @@ func (p *AccountPool) Count() int {
 	return len(seen)
 }
 
-// AvailableCount 返回可用账号数
+// AvailableCount returns the number of available (non-cooldown) accounts.
 func (p *AccountPool) AvailableCount() int {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -458,7 +458,7 @@ func (p *AccountPool) AvailableCount() int {
 	return count
 }
 
-// UpdateStats 更新账号统计
+// UpdateStats updates per-account runtime statistics asynchronously.
 func (p *AccountPool) UpdateStats(id string, tokens int, credits float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -494,7 +494,7 @@ func (p *AccountPool) UpdateStats(id string, tokens int, credits float64) {
 	}
 }
 
-// GetAllAccounts 获取所有账号副本
+// GetAllAccounts returns a snapshot copy of all accounts.
 func (p *AccountPool) GetAllAccounts() []config.Account {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

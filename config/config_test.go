@@ -242,3 +242,111 @@ func TestAccountAllowOverageMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestSetPasswordAndGetPassword(t *testing.T) {
+	tmp := t.TempDir()
+	if err := Init(filepath.Join(tmp, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	SetPassword("newpassword123")
+	if got := GetPassword(); got != "newpassword123" {
+		t.Fatalf("GetPassword() = %q, want %q", got, "newpassword123")
+	}
+}
+
+func TestGetConfigDir(t *testing.T) {
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "config.json")
+	if err := Init(path); err != nil {
+		t.Fatal(err)
+	}
+
+	got := GetConfigDir()
+	if got != tmp {
+		t.Fatalf("GetConfigDir() = %q, want %q", got, tmp)
+	}
+}
+
+func TestGetPortAndGetHost(t *testing.T) {
+	tmp := t.TempDir()
+	if err := Init(filepath.Join(tmp, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := GetPort(); got <= 0 {
+		t.Fatalf("GetPort() = %d, want positive port number", got)
+	}
+	if got := GetHost(); got == "" {
+		t.Fatal("GetHost() returned empty string")
+	}
+}
+
+func TestGetEnabledAccounts(t *testing.T) {
+	tmp := t.TempDir()
+	if err := Init(filepath.Join(tmp, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// No accounts: returns nil (no allocations made when nothing matches)
+	accounts := GetEnabledAccounts()
+	if len(accounts) != 0 {
+		t.Fatalf("GetEnabledAccounts() on empty config: expected 0 accounts, got %d", len(accounts))
+	}
+
+	// Add accounts — one enabled, one disabled
+	if err := AddAccount(Account{ID: "ena1", Enabled: true, AccessToken: "tok1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddAccount(Account{ID: "dis1", Enabled: false, AccessToken: "tok2"}); err != nil {
+		t.Fatal(err)
+	}
+
+	enabled := GetEnabledAccounts()
+	if len(enabled) != 1 || enabled[0].ID != "ena1" {
+		t.Fatalf("GetEnabledAccounts() = %v, want [ena1]", enabled)
+	}
+}
+
+func TestAccountCredentialExistsAndAccountAPIKeyExists(t *testing.T) {
+	tmp := t.TempDir()
+	if err := Init(filepath.Join(tmp, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// OAuth account
+	oauthAccount := Account{
+		ID:           "oauth1",
+		RefreshToken: "rt-abc123",
+		Enabled:      true,
+		AccessToken:  "at-xyz",
+	}
+	if err := AddAccount(oauthAccount); err != nil {
+		t.Fatal(err)
+	}
+
+	if !AccountCredentialExists("rt-abc123") {
+		t.Fatal("AccountCredentialExists should return true for known refresh token")
+	}
+	if AccountCredentialExists("unknown-token") {
+		t.Fatal("AccountCredentialExists should return false for unknown token")
+	}
+
+	// API key account
+	apiAccount := Account{
+		ID:         "apikey1",
+		KiroApiKey: "ksk_testkey123",
+		Enabled:    true,
+	}
+	NormalizeAPIKeyAccount(&apiAccount)
+	if err := AddAccount(apiAccount); err != nil {
+		t.Fatal(err)
+	}
+
+	if !AccountAPIKeyExists("ksk_testkey123") {
+		t.Fatal("AccountAPIKeyExists should return true for known API key")
+	}
+	if AccountAPIKeyExists("ksk_unknown") {
+		t.Fatal("AccountAPIKeyExists should return false for unknown API key")
+	}
+}

@@ -11,17 +11,17 @@ import (
 	"time"
 )
 
-// oidcTokenURL 构造 idc/builderId 刷新 endpoint。测试可替换以拦截网络调用。
+// oidcTokenURL builds the OIDC token endpoint for idc/builderId. Replaceable in tests.
 var oidcTokenURL = func(region string) string {
 	return fmt.Sprintf("https://oidc.%s.amazonaws.com/token", region)
 }
 
-// socialTokenURL 构造 social 刷新 endpoint。测试可替换以拦截网络调用。
+// socialTokenURL builds the social (GitHub/Google) refresh endpoint. Replaceable in tests.
 var socialTokenURL = func() string {
 	return "https://prod.us-east-1.auth.desktop.kiro.dev/refreshToken"
 }
 
-// RefreshToken 刷新 access token
+// RefreshToken refreshes the access token for the given account.
 // Returns: accessToken, refreshToken, expiresAt, profileArn, error
 func RefreshToken(account *config.Account) (string, string, int64, string, error) {
 	if config.IsAPIKeyAccount(account) {
@@ -50,7 +50,7 @@ func RefreshToken(account *config.Account) (string, string, int64, string, error
 	return refreshOIDCToken(account.RefreshToken, account.ClientID, account.ClientSecret, account.Region, client)
 }
 
-// refreshOIDCToken IdC/Builder ID token 刷新
+// refreshOIDCToken handles token refresh for IdC/Builder ID accounts.
 func refreshOIDCToken(refreshToken, clientID, clientSecret, region string, client *http.Client) (string, string, int64, string, error) {
 	if clientID == "" || clientSecret == "" {
 		return "", "", 0, "", fmt.Errorf("OIDC refresh requires clientId and clientSecret")
@@ -98,7 +98,7 @@ func refreshOIDCToken(refreshToken, clientID, clientSecret, region string, clien
 	return result.AccessToken, result.RefreshToken, expiresAt, result.ProfileArn, nil
 }
 
-// refreshSocialToken Social (GitHub/Google) token 刷新
+// refreshSocialToken handles token refresh for social (GitHub/Google) accounts.
 func refreshSocialToken(refreshToken string, client *http.Client) (string, string, int64, string, error) {
 	url := socialTokenURL()
 

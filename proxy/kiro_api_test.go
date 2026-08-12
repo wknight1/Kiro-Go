@@ -381,14 +381,16 @@ func TestKiroProfileRegionCandidatesExternalIncludesBothDataPlanes(t *testing.T)
 		}
 	}
 
+	// IAM Identity Center account: auth region (ap-southeast-2) is prepended to default regions
 	awsAccount := &config.Account{AuthMethod: "idc", Region: "ap-southeast-2"}
 	got = kiroProfileRegionCandidates(awsAccount)
-	if len(got) != len(want) {
-		t.Fatalf("expected IAM Identity Center candidates %v, got %v", want, got)
+	wantIdc := []string{"ap-southeast-2", "us-east-1", "eu-central-1"}
+	if len(got) != len(wantIdc) {
+		t.Fatalf("expected IAM Identity Center candidates %v, got %v", wantIdc, got)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("expected IAM Identity Center candidates %v, got %v", want, got)
+	for i := range wantIdc {
+		if got[i] != wantIdc[i] {
+			t.Fatalf("expected IAM Identity Center candidates %v, got %v", wantIdc, got)
 		}
 	}
 }

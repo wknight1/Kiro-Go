@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,27 +61,27 @@ type RequestLog struct {
 
 const requestLogsMaxSize = 500
 
-// Handler HTTP 处理器
+// Handler is the main HTTP handler for the proxy service.
 type Handler struct {
 	pool *pool.AccountPool
-	// 运行时统计 (使用原子操作)
+	// Runtime statistics (using atomic operations)
 	totalRequests   int64
 	successRequests int64
 	failedRequests  int64
 	totalTokens     int64
-	totalCredits    float64 // float64 需要用锁保护
+	totalCredits    float64 // float64 requires mutex protection
 	creditsMu       sync.RWMutex
 	startTime       int64
 	stopRefresh     chan struct{}
 	stopStatsSaver  chan struct{}
-	// 模型缓存
+	// Model cache
 	cachedModels       []ModelInfo
 	modelsCacheMu      sync.RWMutex
 	modelsCacheTime    int64
 	promptCache        *promptCacheTracker
 	tokenRefreshMu     sync.Mutex
 	credentialImportMu sync.Mutex
-	// 请求日志 (环形缓冲区，包含成功和失败)
+	// Request log ring buffer (contains both success and failure entries)
 	requestLogs   []RequestLog
 	requestLogsMu sync.RWMutex
 
@@ -275,7 +276,7 @@ func validateOpenAIRequestShape(req *OpenAIRequest) string {
 }
 
 func NewHandler() *Handler {
-	// 启动时应用代理配置
+	// Apply proxy config at startup
 	applyProxyConfig(config.GetProxyURL())
 
 	totalReq, successReq, failedReq, totalTokens, totalCredits := config.GetStats()
@@ -294,21 +295,21 @@ func NewHandler() *Handler {
 		microsoftCanceled:    make(map[string]time.Time),
 		microsoftDiscoveries: make(map[string]*microsoftProfileDiscovery),
 	}
-	// 启动后台刷新
+	// Start background refresh goroutine
 	go h.backgroundRefresh()
-	// 启动后台统计保存 (每30秒保存一次)
+	// Start background stats saver (every 30 seconds)
 	go h.backgroundStatsSaver()
-	// 清理过期的 stored responses（>30 天）
+	// Clean up expired stored responses (>30 days)
 	go purgeExpiredResponses(responsesDefaultTTL)
 	return h
 }
 
-// backgroundRefresh 后台定时刷新账户信息
+// backgroundRefresh periodically refreshes account info in the background.
 func (h *Handler) backgroundRefresh() {
-	ticker := time.NewTicker(30 * time.Minute) // 每 30 分钟刷新一次
+	ticker := time.NewTicker(30 * time.Minute) // refresh every 30 minutes
 	defer ticker.Stop()
 
-	// 启动时延迟 10 秒后执行一次
+	// Run once after 10-second startup delay
 	time.Sleep(10 * time.Second)
 	h.refreshModelsCache()
 	h.refreshAllAccounts()
@@ -324,7 +325,7 @@ func (h *Handler) backgroundRefresh() {
 	}
 }
 
-// refreshAllAccounts 刷新所有账户信息
+// refreshAllAccounts refreshes info for all accounts.
 func (h *Handler) refreshAllAccounts() {
 	accounts := config.GetAccounts()
 	for i := range accounts {
@@ -338,7 +339,7 @@ func (h *Handler) refreshAllAccounts() {
 
 		// API Key accounts skip OAuth refresh; still sync usage/subscription.
 		if !config.IsAPIKeyAccount(account) {
-			// 检查 token 是否需要刷新
+			// Check if token needs refresh
 			if account.ExpiresAt > 0 && time.Now().Unix() > account.ExpiresAt-tokenRefreshSkewSeconds {
 				if _, err := h.refreshAccountToken(account, false); err != nil {
 					logger.Warnf("[BackgroundRefresh] Token refresh failed for %s: %v", account.Email, err)
@@ -348,7 +349,7 @@ func (h *Handler) refreshAllAccounts() {
 			}
 		}
 
-		// 刷新账户信息
+		// Refresh account info
 		info, err := RefreshAccountInfo(account)
 		if err != nil {
 			logger.Warnf("[BackgroundRefresh] Failed to refresh %s: %v", account.Email, err)
@@ -361,7 +362,7 @@ func (h *Handler) refreshAllAccounts() {
 	h.pool.Reload()
 }
 
-// validateApiKey 验证 API Key（Bool 包装，旧签名仍被部分调用方使用）
+// validateApiKey validates an API key (bool wrapper; old signature still used by some callers).
 func (h *Handler) validateApiKey(r *http.Request) bool {
 	_, err := h.authenticate(r)
 	return err == nil
@@ -396,14 +397,14 @@ func (h *Handler) authenticateForOpenAI(w http.ResponseWriter, r *http.Request) 
 	return withApiKeyContext(r, entry)
 }
 
-// ServeHTTP 路由分发
+// ServeHTTP dispatches incoming requests to the appropriate handler.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 
 	// Debug-level request trace for fine-grained visibility
 	logger.Debugf("[HTTP] %s %s from %s", r.Method, path, r.RemoteAddr)
 
-	// CORS - 完整的头部支持
+	// CORS — full header support for browser clients
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Api-Key, anthropic-version, anthropic-beta, x-api-key, x-stainless-os, x-stainless-lang, x-stainless-package-version, x-stainless-runtime, x-stainless-runtime-version, x-stainless-arch")
@@ -414,9 +415,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 路由
+	// Route
 	switch {
-	// API 端点（需要验证 API Key）
+	// API endpoints (require API key verification)
 	case path == "/v1/messages" || path == "/messages" || path == "/anthropic/v1/messages":
 		ar := h.authenticateForClaude(w, r)
 		if ar == nil {
@@ -444,11 +445,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/v1/models" || path == "/models":
 		h.handleModels(w, r)
 	case path == "/api/event_logging/batch":
-		// Claude Code 遥测端点 - 直接返回 200 OK
+		// Claude Code telemetry endpoint — return 200 OK immediately
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Write([]byte(`{"status":"ok"}`))
 
-	// 管理端点
+	// Admin endpoints
 	case path == "/admin" || path == "/admin/":
 		h.serveAdminPage(w, r)
 	case strings.HasPrefix(path, "/admin/api/"):
@@ -456,11 +457,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/admin/"):
 		h.serveStaticFile(w, r)
 
-	// 健康检查
+	// Health check
 	case path == "/health" || path == "/":
 		h.handleHealth(w, r)
 
-	// 统计端点（需要 API Key 鉴权）
+	// Stats endpoint (requires API key auth)
 	case path == "/v1/stats":
 		if !h.validateApiKey(r) {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -475,7 +476,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleHealth 健康检查（不暴露统计数据）
+// handleHealth returns a lightweight health response without exposing stats.
 func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -485,7 +486,7 @@ func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleStats 统计数据（需要 API Key 鉴权）
+// handleStats returns service statistics (requires API key auth).
 func (h *Handler) handleStats(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -502,9 +503,9 @@ func (h *Handler) handleStats(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleModels 模型列表
+// handleModels returns the list of available models.
 func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
-	// 尝试用缓存的真实模型列表
+	// Try to use the cached real model list
 	h.modelsCacheMu.RLock()
 	cached := h.cachedModels
 	h.modelsCacheMu.RUnlock()
@@ -522,7 +523,7 @@ func (h *Handler) handleModels(w http.ResponseWriter, r *http.Request) {
 		models = fallbackAnthropicModels(thinkingSuffix)
 	}
 
-	// 添加别名模型
+	// Add alias models
 	models = append(models,
 		buildModelInfo("auto", "kiro-proxy", true),
 		buildModelInfo("gpt-4o", "kiro-proxy", true),
@@ -547,7 +548,7 @@ func buildAnthropicModelsResponse(cached []ModelInfo, thinkingSuffix string) []m
 		for _, m := range cached {
 			supportsImage := modelSupportsImage(m.InputTypes)
 			models = append(models, buildModelInfo(m.ModelId, "anthropic", supportsImage))
-			// 自动生成 thinking 变体
+			// Auto-generate thinking variant
 			models = append(models, buildModelInfo(m.ModelId+thinkingSuffix, "anthropic", supportsImage))
 		}
 	}
@@ -616,7 +617,7 @@ func buildModelInfo(id, ownedBy string, supportsImage bool) map[string]interface
 	}
 }
 
-// refreshModelsCache 从 Kiro API 拉取模型列表并缓存
+// refreshModelsCache fetches model lists from the Kiro API and updates the cache.
 func (h *Handler) refreshModelsCache() {
 	accounts := config.GetEnabledAccounts()
 	if len(accounts) == 0 {
@@ -638,7 +639,7 @@ func (h *Handler) refreshModelsCache() {
 			h.handleAccountFailure(account, err)
 			continue
 		}
-		// 缓存每账号可用模型，用于路由时过滤
+		// Cache per-account available models for routing-time filtering
 		modelIDs := make([]string, 0, len(models))
 		for _, m := range models {
 			modelIDs = append(modelIDs, m.ModelId)
@@ -656,8 +657,8 @@ func (h *Handler) refreshModelsCache() {
 	}
 }
 
-// fetchAndCacheAccountModels 为单个账号拉取并写入模型缓存。
-// 同时更新 pool 的路由缓存与全局聚合模型列表。
+// fetchAndCacheAccountModels fetches and caches model data for a single account.
+// Also updates the pool routing cache and global aggregated model list.
 func (h *Handler) fetchAndCacheAccountModels(account *config.Account) error {
 	if err := h.ensureValidToken(account); err != nil {
 		return fmt.Errorf("token refresh failed: %w", err)
@@ -672,7 +673,7 @@ func (h *Handler) fetchAndCacheAccountModels(account *config.Account) error {
 	}
 	h.pool.SetModelList(account.ID, modelIDs)
 
-	// 合并到聚合缓存
+	// Merge into aggregated cache
 	h.modelsCacheMu.Lock()
 	h.cachedModels = mergeUniqueModels(h.cachedModels, models)
 	h.modelsCacheTime = time.Now().Unix()
@@ -682,8 +683,7 @@ func (h *Handler) fetchAndCacheAccountModels(account *config.Account) error {
 	return nil
 }
 
-// apiRefreshAccountModels POST /admin/api/accounts/{id}/models/refresh
-// 立即为指定账号拉取并更新模型路由缓存。
+// apiRefreshAccountModels immediately fetches and updates the model route cache for a specific account.
 func (h *Handler) apiRefreshAccountModels(w http.ResponseWriter, r *http.Request, id string) {
 	accounts := config.GetAccounts()
 	var account *config.Account
@@ -698,7 +698,7 @@ func (h *Handler) apiRefreshAccountModels(w http.ResponseWriter, r *http.Request
 		json.NewEncoder(w).Encode(map[string]string{"error": "Account not found"})
 		return
 	}
-	// 从 pool 取运行时最新 token（与 refreshModelsCache 逻辑一致）
+	// Get latest runtime token from pool (consistent with refreshModelsCache logic)
 	if latest := h.pool.GetByID(id); latest != nil {
 		account.AccessToken = latest.AccessToken
 		account.RefreshToken = latest.RefreshToken
@@ -716,8 +716,7 @@ func (h *Handler) apiRefreshAccountModels(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// apiRefreshAllAccountsModels POST /admin/api/accounts/models/refresh
-// 直接复用 refreshModelsCache，为所有已启用账号刷新模型路由缓存。
+// apiRefreshAllAccountsModels refreshes model route caches for all enabled accounts using refreshModelsCache.
 func (h *Handler) apiRefreshAllAccountsModels(w http.ResponseWriter, r *http.Request) {
 	h.refreshModelsCache()
 	h.modelsCacheMu.RLock()
@@ -800,7 +799,7 @@ func mergeStringLists(base []string, extra []string) []string {
 	return merged
 }
 
-// handleCountTokens Token 计数（Claude Code 会调用）
+// handleCountTokens handles token counting requests (called by Claude Code).
 func (h *Handler) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		http.Error(w, "Method Not Allowed", 405)
@@ -837,7 +836,7 @@ func (h *Handler) handleCountTokens(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]int{"input_tokens": estimatedTokens})
 }
 
-// handleClaudeMessages Claude API 处理
+// handleClaudeMessages handles Claude API requests.
 func (h *Handler) handleClaudeMessages(w http.ResponseWriter, r *http.Request) {
 	h.handleClaudeMessagesInternal(w, r)
 }
@@ -848,7 +847,7 @@ func (h *Handler) handleClaudeMessagesInternal(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// 读取请求
+	// Read request body
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		h.sendClaudeError(w, 400, "invalid_request_error", "Failed to read request body")
@@ -865,7 +864,7 @@ func (h *Handler) handleClaudeMessagesInternal(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// 解析模型和 thinking 模式
+	// Parse model and thinking mode
 	thinkingCfg := config.GetThinkingConfig()
 	actualModel, thinking := resolveClaudeThinkingMode(req.Model, req.Thinking, thinkingCfg.Suffix)
 	req.Model = actualModel
@@ -890,7 +889,7 @@ func (h *Handler) handleClaudeMessagesInternal(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	// 转换请求
+	// Convert request
 	kiroPayload := ClaudeToKiro(&req, thinking)
 
 	// Stream or non-stream
@@ -901,7 +900,7 @@ func (h *Handler) handleClaudeMessagesInternal(w http.ResponseWriter, r *http.Re
 	}
 }
 
-// handleClaudeStream Claude 流式响应
+// handleClaudeStream handles streaming Claude API responses.
 func (h *Handler) handleClaudeStream(ctx context.Context, w http.ResponseWriter, payload *KiroPayload, model string, thinking bool, thinkingOpts claudeThinkingResponseOptions, estimatedInputTokens int, cacheProfile *promptCacheProfile, apiKeyID string) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -913,7 +912,7 @@ func (h *Handler) handleClaudeStream(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 
-	// 获取 thinking 输出格式配置
+	// Get thinking output format config
 	thinkingFormat := thinkingOpts.Format
 
 	reqStart := time.Now()
@@ -1385,7 +1384,7 @@ func (h *Handler) sendSSE(w http.ResponseWriter, flusher http.Flusher, event str
 	flusher.Flush()
 }
 
-// backgroundStatsSaver 后台定时保存统计数据
+// backgroundStatsSaver periodically persists statistics to disk.
 func (h *Handler) backgroundStatsSaver() {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -1395,13 +1394,13 @@ func (h *Handler) backgroundStatsSaver() {
 		case <-ticker.C:
 			h.saveStats()
 		case <-h.stopStatsSaver:
-			h.saveStats() // 退出前保存一次
+			h.saveStats() // save once before exit
 			return
 		}
 	}
 }
 
-// saveStats 保存统计到配置文件
+// saveStats persists runtime statistics to the config file.
 func (h *Handler) saveStats() {
 	config.UpdateStats(
 		int(atomic.LoadInt64(&h.totalRequests)),
@@ -1412,21 +1411,21 @@ func (h *Handler) saveStats() {
 	)
 }
 
-// getCredits 线程安全获取 credits
+// getCredits returns the total credits in a thread-safe manner.
 func (h *Handler) getCredits() float64 {
 	h.creditsMu.RLock()
 	defer h.creditsMu.RUnlock()
 	return h.totalCredits
 }
 
-// addCredits 线程安全增加 credits
+// addCredits adds to the total credits in a thread-safe manner.
 func (h *Handler) addCredits(credits float64) {
 	h.creditsMu.Lock()
 	h.totalCredits += credits
 	h.creditsMu.Unlock()
 }
 
-// 统计记录 (使用原子操作)
+// Statistics recording (using atomic operations)
 func (h *Handler) recordSuccess(inputTokens, outputTokens int, credits float64) {
 	atomic.AddInt64(&h.totalRequests, 1)
 	atomic.AddInt64(&h.successRequests, 1)
@@ -1532,7 +1531,7 @@ func (h *Handler) getRequestLogs() []RequestLog {
 	return result
 }
 
-// handleClaudeNonStream Claude 非流式响应
+// handleClaudeNonStream handles non-streaming Claude API responses.
 func (h *Handler) handleClaudeNonStream(ctx context.Context, w http.ResponseWriter, payload *KiroPayload, model string, thinking bool, thinkingOpts claudeThinkingResponseOptions, estimatedInputTokens int, cacheProfile *promptCacheProfile, apiKeyID string) {
 	excluded := make(map[string]bool)
 	var lastErr error
@@ -1692,7 +1691,7 @@ func (h *Handler) sendClaudeError(w http.ResponseWriter, status int, errType, me
 	})
 }
 
-// handleOpenAIChat OpenAI API 处理
+// handleOpenAIChat handles OpenAI-compatible chat completion requests.
 func (h *Handler) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
 		http.Error(w, "Method Not Allowed", 405)
@@ -1715,7 +1714,7 @@ func (h *Handler) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 解析模型和 thinking 模式
+	// Parse model and thinking mode
 	thinkingCfg := config.GetThinkingConfig()
 	actualModel, thinking := ParseModelAndThinking(req.Model, thinkingCfg.Suffix)
 	req.Model = actualModel
@@ -1731,7 +1730,7 @@ func (h *Handler) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleOpenAIStream OpenAI 流式响应
+// handleOpenAIStream handles streaming OpenAI-compatible responses.
 func (h *Handler) handleOpenAIStream(ctx context.Context, w http.ResponseWriter, payload *KiroPayload, model string, thinking bool, estimatedInputTokens int, apiKeyID string) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -1743,7 +1742,7 @@ func (h *Handler) handleOpenAIStream(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 
-	// 获取 thinking 输出格式配置
+	// Get thinking output format config
 	thinkingFormat := config.GetThinkingConfig().OpenAIFormat
 
 	chatID := "chatcmpl-" + uuid.New().String()
@@ -2167,7 +2166,7 @@ func (h *Handler) handleOpenAIStream(ctx context.Context, w http.ResponseWriter,
 	h.sendOpenAIError(w, 500, "server_error", lastErr.Error())
 }
 
-// handleOpenAINonStream OpenAI 非流式响应
+// handleOpenAINonStream handles non-streaming OpenAI-compatible responses.
 func (h *Handler) handleOpenAINonStream(ctx context.Context, w http.ResponseWriter, payload *KiroPayload, model string, thinking bool, estimatedInputTokens int, apiKeyID string) {
 	excluded := make(map[string]bool)
 	var lastErr error
@@ -2381,7 +2380,7 @@ func (h *Handler) refreshAccountToken(account *config.Account, force bool) (bool
 	return true, nil
 }
 
-// ensureValidToken 确保 token 有效
+// ensureValidToken ensures the account token is valid before use.
 func (h *Handler) ensureValidToken(account *config.Account) error {
 	if config.IsAPIKeyAccount(account) {
 		if accountBearerToken(account) == "" {
@@ -2397,10 +2396,10 @@ func (h *Handler) ensureValidToken(account *config.Account) error {
 	return err
 }
 
-// ==================== 管理 API ====================
+// ==================== Admin API ====================
 
 func (h *Handler) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
-	// 验证密码
+	// Read password from header or cookie
 	password := r.Header.Get("X-Admin-Password")
 	if password == "" {
 		cookie, _ := r.Cookie("admin_password")
@@ -2409,7 +2408,9 @@ func (h *Handler) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if password != config.GetPassword() {
+	// Use constant-time comparison to prevent timing attacks
+	expected := config.GetPassword()
+	if subtle.ConstantTimeCompare([]byte(password), []byte(expected)) != 1 {
 		w.WriteHeader(401)
 		json.NewEncoder(w).Encode(map[string]string{"error": "Unauthorized"})
 		return
@@ -2425,7 +2426,7 @@ func (h *Handler) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
 		h.apiAddAccount(w, r)
 	case path == "/accounts/batch" && r.Method == "POST":
 		h.apiBatchAccounts(w, r)
-	// models/refresh 必须在通用 /refresh 前匹配，否则会被误拦截
+	// models/refresh must be matched before the generic /refresh route to avoid interception
 	case path == "/accounts/models/refresh" && r.Method == "POST":
 		h.apiRefreshAllAccountsModels(w, r)
 	case strings.HasPrefix(path, "/accounts/") && strings.HasSuffix(path, "/models/refresh") && r.Method == "POST":
@@ -2537,16 +2538,16 @@ func (h *Handler) apiGetAccounts(w http.ResponseWriter, r *http.Request) {
 	accounts := config.GetAccounts()
 	poolAccounts := h.pool.GetAllAccounts()
 
-	// 合并运行时统计
+	// Merge runtime statistics
 	statsMap := make(map[string]config.Account)
 	for _, a := range poolAccounts {
 		statsMap[a.ID] = a
 	}
 
-	// 隐藏敏感信息
+	// Mask sensitive fields
 	result := make([]map[string]interface{}, len(accounts))
 	for i, a := range accounts {
-		// 获取运行时统计
+		// Get runtime statistics
 		stats := statsMap[a.ID]
 
 		result[i] = map[string]interface{}{
@@ -2617,7 +2618,7 @@ func (h *Handler) apiAddAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.pool.Reload()
-	// 新账号若已启用且有 token，立即拉取并缓存模型列表
+	// If the new account is enabled and has a token, immediately fetch and cache its model list
 	if account.Enabled && account.AccessToken != "" {
 		go func(acc config.Account) {
 			if err := h.fetchAndCacheAccountModels(&acc); err != nil {
@@ -2646,7 +2647,7 @@ func (h *Handler) apiUpdateAccount(w http.ResponseWriter, r *http.Request, id st
 		return
 	}
 
-	// 获取现有账号
+	// Get existing account
 	accounts := config.GetAccounts()
 	var existing *config.Account
 	for i := range accounts {
@@ -2661,7 +2662,7 @@ func (h *Handler) apiUpdateAccount(w http.ResponseWriter, r *http.Request, id st
 		return
 	}
 
-	// 只更新传入的字段
+	// Only update fields provided in the request
 	oldEnabled := existing.Enabled
 	if v, ok := updates["enabled"].(bool); ok {
 		existing.Enabled = v
@@ -2686,7 +2687,7 @@ func (h *Handler) apiUpdateAccount(w http.ResponseWriter, r *http.Request, id st
 	}
 
 	h.pool.Reload()
-	// 账号从禁用→启用时，自动拉取并缓存模型列表
+	// When account transitions disabled→enabled, auto-fetch and cache model list
 	if !oldEnabled && existing.Enabled && existing.AccessToken != "" {
 		go func(acc config.Account) {
 			if err := h.fetchAndCacheAccountModels(&acc); err != nil {
@@ -2697,8 +2698,8 @@ func (h *Handler) apiUpdateAccount(w http.ResponseWriter, r *http.Request, id st
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
 }
 
-// apiGetAccountOverage 拉取并返回单个账号的上游 Overages 状态。
-// 同步把结果写回 config.json 缓存，确保 UI 与持久化一致。
+// apiGetAccountOverage fetches and returns the upstream Overages status for a single account,
+// and synchronously writes the result back to config.json cache.
 func (h *Handler) apiGetAccountOverage(w http.ResponseWriter, r *http.Request, id string) {
 	accounts := config.GetAccounts()
 	var account *config.Account
@@ -2737,7 +2738,7 @@ func (h *Handler) apiGetAccountOverage(w http.ResponseWriter, r *http.Request, i
 	})
 }
 
-// apiSetAccountOverage 翻转单个账号的上游 Overages 开关，并刷新缓存。
+// apiSetAccountOverage flips the upstream Overages switch for a single account and refreshes the cache.
 // Body: {"enabled": true|false}
 func (h *Handler) apiSetAccountOverage(w http.ResponseWriter, r *http.Request, id string) {
 	var body struct {
@@ -2786,7 +2787,7 @@ func (h *Handler) apiSetAccountOverage(w http.ResponseWriter, r *http.Request, i
 	})
 }
 
-// apiBatchAccounts 批量操作账号（启用/禁用/刷新）
+// apiBatchAccounts handles bulk account operations (enable/disable/refresh).
 func (h *Handler) apiBatchAccounts(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IDs    []string `json:"ids"`
@@ -2814,7 +2815,7 @@ func (h *Handler) apiBatchAccounts(w http.ResponseWriter, r *http.Request) {
 		var toRefreshModels []config.Account
 		for _, a := range accounts {
 			if idSet[a.ID] {
-				// 记录本次从禁用→启用、且有 token 的账号
+				// Record accounts that transitioned disabled→enabled with a token
 				if enabled && !a.Enabled && a.AccessToken != "" {
 					toRefreshModels = append(toRefreshModels, a)
 				}
@@ -2828,7 +2829,7 @@ func (h *Handler) apiBatchAccounts(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		h.pool.Reload()
-		// 为本次新启用的账号异步拉取模型缓存
+		// Asynchronously fetch model cache for newly enabled accounts
 		for _, acc := range toRefreshModels {
 			go func(a config.Account) {
 				a.Enabled = true
@@ -2855,7 +2856,7 @@ func (h *Handler) apiBatchAccounts(w http.ResponseWriter, r *http.Request) {
 				failCount++
 				continue
 			}
-			// 刷新 token
+			// Refresh token
 			if account.RefreshToken != "" {
 				if _, err := h.refreshAccountToken(account, true); err != nil {
 					logger.Warnf("[BatchRefresh] Token refresh failed for %s: %v", account.Email, err)
@@ -2863,7 +2864,7 @@ func (h *Handler) apiBatchAccounts(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 			}
-			// 刷新账户信息
+			// Refresh account info
 			info, err := RefreshAccountInfo(account)
 			if err != nil {
 				failCount++
@@ -2934,10 +2935,10 @@ func (h *Handler) apiCompleteIamSso(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 获取用户信息
+	// Get user info
 	email, _, _ := auth.GetUserInfo(accessToken)
 
-	// 创建账号
+	// Create account
 	account := config.Account{
 		ID:           auth.GenerateAccountID(),
 		Email:        email,
@@ -3471,7 +3472,10 @@ func (h *Handler) apiStartBuilderIdLogin(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		Region string `json:"region"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	// Region is optional; ignore EOF (empty body) and malformed JSON gracefully
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		req.Region = "" // use default region
+	}
 
 	session, err := auth.StartBuilderIdLogin(req.Region)
 	if err != nil {
@@ -3509,7 +3513,7 @@ func (h *Handler) apiPollBuilderIdAuth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if status == "pending" || status == "slow_down" {
-		// 获取当前间隔
+		// Get current interval
 		interval := 5
 		if session := auth.GetBuilderIdSession(req.SessionID); session != nil {
 			interval = session.Interval
@@ -3523,10 +3527,10 @@ func (h *Handler) apiPollBuilderIdAuth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 授权完成，获取用户信息
+	// Authorization complete; get user info
 	email, _, _ := auth.GetUserInfo(accessToken)
 
-	// 创建账号
+	// Create account
 	account := config.Account{
 		ID:           auth.GenerateAccountID(),
 		Email:        email,
@@ -3576,7 +3580,7 @@ func (h *Handler) apiImportSsoToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 支持批量导入，按行分割
+	// Supports batch import — split by line
 	tokens := strings.Split(strings.TrimSpace(req.BearerToken), "\n")
 	var imported []map[string]interface{}
 	var errors []string
@@ -3593,10 +3597,10 @@ func (h *Handler) apiImportSsoToken(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		// 获取用户信息
+		// Get user info
 		email, _, _ := auth.GetUserInfo(accessToken)
 
-		// 创建账号
+		// Create account
 		account := config.Account{
 			ID:           auth.GenerateAccountID(),
 			Email:        email,
@@ -3755,7 +3759,7 @@ func (h *Handler) apiImportCredentials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 设置默认值
+	// Set defaults
 	req.Region = strings.TrimSpace(req.Region)
 	if req.Region == "" {
 		req.Region = "us-east-1"
@@ -3793,9 +3797,10 @@ func (h *Handler) apiImportCredentials(w http.ResponseWriter, r *http.Request) {
 		req.AuthMethod = "social"
 	}
 
-	// 用 refreshToken 刷新获取新的 accessToken。导入必须以一次成功的刷新为前提：
-	// 本地缓存里的 accessToken 不携带可信的过期时间，盲猜短 TTL 会让账号在选号时
-	// 永远被跳过，导致后台/按需刷新都无法触发（详见 ensureValidToken 与 Pick 的过期判定）。
+	// Use refreshToken to obtain a new accessToken. Import requires one successful refresh:
+	// the cached accessToken carries no trustworthy expiry, so guessing a short TTL would cause
+	// the account to be skipped forever without triggering background or on-demand refresh
+	// (see ensureValidToken and Pick for the expiry check logic).
 	req.ClientID = strings.TrimSpace(req.ClientID)
 	req.TokenEndpoint = strings.TrimSpace(req.TokenEndpoint)
 	req.IssuerURL = strings.TrimRight(strings.TrimSpace(req.IssuerURL), "/")
@@ -3886,7 +3891,7 @@ func (h *Handler) apiImportCredentials(w http.ResponseWriter, r *http.Request) {
 		rotatedRefreshToken = req.RefreshToken
 	}
 
-	// 获取用户信息
+	// Get user info
 	email := strings.TrimSpace(req.Email)
 	userID := strings.TrimSpace(req.UserID)
 	if req.AuthMethod == auth.MicrosoftSSOAuthMethod {
@@ -3939,7 +3944,7 @@ func (h *Handler) apiImportCredentials(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 创建账号
+	// Create account
 	account := config.Account{
 		ID:                      accountID,
 		Email:                   email,
@@ -4063,7 +4068,7 @@ func (h *Handler) apiUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 更新超额使用设置
+	// Update over-usage setting
 	if req.AllowOverUsage != nil {
 		if err := config.UpdateAllowOverUsage(*req.AllowOverUsage); err != nil {
 			w.WriteHeader(500)
@@ -4113,7 +4118,7 @@ func (h *Handler) apiClearLogs(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
 }
 
-// apiGenerateMachineId 生成新的机器码
+// apiGenerateMachineId generates a new machine ID.
 func (h *Handler) apiGenerateMachineId(w http.ResponseWriter, r *http.Request) {
 	machineId := config.GenerateMachineId()
 	json.NewEncoder(w).Encode(map[string]string{"machineId": machineId})
@@ -4145,7 +4150,10 @@ func (h *Handler) apiTestAccount(w http.ResponseWriter, r *http.Request, id stri
 	var req struct {
 		Model string `json:"model"`
 	}
-	json.NewDecoder(r.Body).Decode(&req)
+	// Model is optional; ignore EOF (empty body) gracefully
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+		req.Model = ""
+	}
 	if req.Model == "" {
 		req.Model = "claude-sonnet-4"
 	}
@@ -4189,7 +4197,7 @@ func (h *Handler) apiTestAccount(w http.ResponseWriter, r *http.Request, id stri
 	})
 }
 
-// apiRefreshAccount 刷新账户信息（使用量、订阅等）
+// apiRefreshAccount refreshes account info (usage, subscription, etc.).
 func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id string) {
 	accounts := config.GetAccounts()
 	var account *config.Account
@@ -4206,7 +4214,7 @@ func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 
-	// 先尝试刷新 token（不管是否过期，确保 token 有效）
+	// Attempt token refresh first (ensure token is valid regardless of expiry)
 	refreshTokenIfNeeded := func() error {
 		if account.RefreshToken == "" {
 			return nil
@@ -4215,7 +4223,7 @@ func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id s
 		return err
 	}
 
-	// 检查 token 是否快过期，先刷新
+	// Check if token is expiring soon and refresh proactively
 	if account.ExpiresAt > 0 && time.Now().Unix() > account.ExpiresAt-tokenRefreshSkewSeconds {
 		if err := refreshTokenIfNeeded(); err != nil {
 			w.WriteHeader(500)
@@ -4224,13 +4232,13 @@ func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id s
 		}
 	}
 
-	// 获取账户信息
+	// Fetch account info
 	info, err := RefreshAccountInfo(account)
 	if err != nil {
-		// 检查是否为封禁相关错误
+		// Check if error is ban-related
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "TEMPORARILY_SUSPENDED") || strings.Contains(errMsg, "Account suspended") {
-			// 封禁状态已在 RefreshAccountInfo 中处理，静默返回成功
+			// Ban status handled in RefreshAccountInfo; return success silently
 			json.NewEncoder(w).Encode(map[string]interface{}{
 				"success": true,
 				"message": "Account status updated",
@@ -4238,13 +4246,13 @@ func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id s
 			return
 		}
 
-		// 如果是 403/401，说明 token 无效，尝试刷新后重试
+		// 403/401 means invalid token; attempt refresh and retry
 		if strings.Contains(errMsg, "403") || strings.Contains(errMsg, "401") || strings.Contains(errMsg, "invalid") || strings.Contains(errMsg, "expired") {
 			if refreshErr := refreshTokenIfNeeded(); refreshErr == nil {
-				// 重试
+				// Retry
 				info, err = RefreshAccountInfo(account)
 				if err != nil {
-					// 重试后仍然失败，检查是否为封禁状态
+					// Still failing after retry; check for ban status
 					if strings.Contains(err.Error(), "TEMPORARILY_SUSPENDED") || strings.Contains(err.Error(), "Account suspended") {
 						json.NewEncoder(w).Encode(map[string]interface{}{
 							"success": true,
@@ -4256,7 +4264,7 @@ func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id s
 			}
 		}
 
-		// 其他错误才显示错误信息
+		// Show error message for other errors
 		if err != nil {
 			w.WriteHeader(500)
 			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -4264,7 +4272,7 @@ func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id s
 		}
 	}
 
-	// 保存到配置
+	// Persist to config
 	if err := config.UpdateAccountInfo(id, *info); err != nil {
 		w.WriteHeader(500)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -4277,12 +4285,12 @@ func (h *Handler) apiRefreshAccount(w http.ResponseWriter, r *http.Request, id s
 	})
 }
 
-// apiGetAccountFull 获取单个账号的完整信息（包含敏感字段）
+// apiGetAccountFull returns full account info including sensitive fields.
 func (h *Handler) apiGetAccountFull(w http.ResponseWriter, r *http.Request, id string) {
 	accounts := config.GetAccounts()
 	poolAccounts := h.pool.GetAllAccounts()
 
-	// 查找指定账号
+	// Find specified account
 	var account *config.Account
 	for i := range accounts {
 		if accounts[i].ID == id {
@@ -4297,7 +4305,7 @@ func (h *Handler) apiGetAccountFull(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 
-	// 获取运行时统计
+	// Get runtime statistics
 	var stats config.Account
 	for _, a := range poolAccounts {
 		if a.ID == id {
@@ -4306,7 +4314,7 @@ func (h *Handler) apiGetAccountFull(w http.ResponseWriter, r *http.Request, id s
 		}
 	}
 
-	// 返回完整账号信息（包含敏感字段）
+	// Return full account info (including sensitive fields)
 	result := map[string]interface{}{
 		"id":                account.ID,
 		"email":             account.Email,
@@ -4360,7 +4368,7 @@ func (h *Handler) apiGetAccountFull(w http.ResponseWriter, r *http.Request, id s
 	json.NewEncoder(w).Encode(result)
 }
 
-// apiGetAccountModels 获取账户可用模型
+// apiGetAccountModels returns available models for an account.
 func (h *Handler) apiGetAccountModels(w http.ResponseWriter, r *http.Request, id string) {
 	accounts := config.GetAccounts()
 	var account *config.Account
@@ -4384,7 +4392,7 @@ func (h *Handler) apiGetAccountModels(w http.ResponseWriter, r *http.Request, id
 		return
 	}
 
-	// 同步更新路由缓存
+	// Sync update routing cache
 	modelIDs := make([]string, 0, len(models))
 	for _, m := range models {
 		modelIDs = append(modelIDs, m.ModelId)
@@ -4401,7 +4409,7 @@ func (h *Handler) apiGetAccountModels(w http.ResponseWriter, r *http.Request, id
 	})
 }
 
-// apiGetAccountModelsCached 返回账号已缓存的模型列表（不实时拉取）
+// apiGetAccountModelsCached returns the cached model list without live fetching.
 func (h *Handler) apiGetAccountModelsCached(w http.ResponseWriter, r *http.Request, id string) {
 	models := h.pool.GetModelList(id)
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -4410,7 +4418,7 @@ func (h *Handler) apiGetAccountModelsCached(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-// ==================== 静态文件服务 ====================
+// ==================== Static File Service ====================
 
 func (h *Handler) serveAdminPage(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, "web/index.html")
@@ -4421,7 +4429,7 @@ func (h *Handler) serveStaticFile(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, "web/"+path)
 }
 
-// apiGetThinkingConfig 获取 thinking 配置
+// apiGetThinkingConfig returns the current thinking mode configuration.
 func (h *Handler) apiGetThinkingConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := config.GetThinkingConfig()
 	json.NewEncoder(w).Encode(map[string]interface{}{
@@ -4431,7 +4439,7 @@ func (h *Handler) apiGetThinkingConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiUpdateThinkingConfig 更新 thinking 配置
+// apiUpdateThinkingConfig updates the thinking mode configuration.
 func (h *Handler) apiUpdateThinkingConfig(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Suffix       string `json:"suffix"`
@@ -4444,7 +4452,7 @@ func (h *Handler) apiUpdateThinkingConfig(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// 验证格式
+	// Validate format
 	validFormats := map[string]bool{"reasoning_content": true, "thinking": true, "think": true}
 	if req.OpenAIFormat != "" && !validFormats[req.OpenAIFormat] {
 		w.WriteHeader(400)
@@ -4466,7 +4474,7 @@ func (h *Handler) apiUpdateThinkingConfig(w http.ResponseWriter, r *http.Request
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
 }
 
-// apiGetEndpointConfig 获取端点配置
+// apiGetEndpointConfig returns the current endpoint configuration.
 func (h *Handler) apiGetEndpointConfig(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"preferredEndpoint": config.GetPreferredEndpoint(),
@@ -4474,7 +4482,7 @@ func (h *Handler) apiGetEndpointConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiUpdateEndpointConfig 更新端点配置
+// apiUpdateEndpointConfig updates the endpoint configuration.
 func (h *Handler) apiUpdateEndpointConfig(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PreferredEndpoint string `json:"preferredEndpoint"`
@@ -4506,20 +4514,20 @@ func (h *Handler) apiUpdateEndpointConfig(w http.ResponseWriter, r *http.Request
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
 }
 
-// applyProxyConfig 将代理配置应用到所有出站 HTTP 客户端（Kiro API + auth 模块）
+// applyProxyConfig applies proxy configuration to all outbound HTTP clients (Kiro API + auth module).
 func applyProxyConfig(proxyURL string) {
 	InitKiroHttpClient(proxyURL)
 	auth.InitHttpClient(proxyURL)
 }
 
-// apiGetProxy 获取当前代理配置
+// apiGetProxy returns the current proxy configuration.
 func (h *Handler) apiGetProxy(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{
 		"proxyURL": config.GetProxyURL(),
 	})
 }
 
-// apiUpdateProxy 更新代理配置并立即生效
+// apiUpdateProxy updates the proxy configuration and applies it immediately.
 func (h *Handler) apiUpdateProxy(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ProxyURL string `json:"proxyURL"`
@@ -4530,7 +4538,7 @@ func (h *Handler) apiUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 验证代理 URL 格式（非空时）
+	// Validate proxy URL format (when non-empty)
 	if req.ProxyURL != "" {
 		if !strings.HasPrefix(req.ProxyURL, "http://") &&
 			!strings.HasPrefix(req.ProxyURL, "https://") &&
@@ -4548,32 +4556,32 @@ func (h *Handler) apiUpdateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 立即应用新的代理配置
+	// Apply new proxy configuration immediately
 	applyProxyConfig(req.ProxyURL)
 
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
 }
 
-// apiGetVersion 获取版本信息
+// apiGetVersion returns the current version info.
 func (h *Handler) apiGetVersion(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{
 		"version": config.Version,
 	})
 }
 
-// apiExportAccounts 导出账号凭证
+// apiExportAccounts exports account credentials.
 func (h *Handler) apiExportAccounts(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IDs []string `json:"ids"` // 为空则导出全部
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		// 如果 body 为空或解析失败，导出全部
+		// If body is empty or parse fails, export all
 		req.IDs = nil
 	}
 
 	accounts := config.GetAccounts()
 
-	// 如果指定了 ID，只导出指定的
+	// If IDs are specified, export only those
 	if len(req.IDs) > 0 {
 		idSet := make(map[string]bool)
 		for _, id := range req.IDs {
@@ -4588,7 +4596,7 @@ func (h *Handler) apiExportAccounts(w http.ResponseWriter, r *http.Request) {
 		accounts = filtered
 	}
 
-	// 构建兼容 Kiro Account Manager 的导出格式
+	// Build Kiro Account Manager-compatible export format
 	type ExportCredentials struct {
 		AccessToken   string `json:"accessToken"`
 		CsrfToken     string `json:"csrfToken"`
@@ -4677,7 +4685,7 @@ func (h *Handler) apiExportAccounts(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		// 映射 provider 到 idp
+		// Map provider to idp
 		idp := a.Provider
 		if idp == "" {
 			if a.AuthMethod == "social" {
@@ -4689,13 +4697,13 @@ func (h *Handler) apiExportAccounts(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// 映射 authMethod
+		// Map authMethod
 		authMethod := a.AuthMethod
 		if authMethod == "idc" {
 			authMethod = "IdC"
 		}
 
-		// 映射订阅类型
+		// Map subscription type
 		subType := "Free"
 		rawType := strings.ToUpper(a.SubscriptionType)
 		if strings.Contains(rawType, "PRO_PLUS") || strings.Contains(rawType, "PROPLUS") {
@@ -4721,7 +4729,7 @@ func (h *Handler) apiExportAccounts(w http.ResponseWriter, r *http.Request) {
 				ClientID:      a.ClientID,
 				ClientSecret:  a.ClientSecret,
 				Region:        a.Region,
-				ExpiresAt:     a.ExpiresAt * 1000, // 转为毫秒时间戳
+				ExpiresAt:     a.ExpiresAt * 1000, // convert to millisecond timestamp
 				AuthMethod:    authMethod,
 				Provider:      a.Provider,
 				TokenEndpoint: a.TokenEndpoint,

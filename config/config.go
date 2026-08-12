@@ -37,8 +37,8 @@ var (
 func GenerateMachineId() string {
 	bytes := make([]byte, 16)
 	rand.Read(bytes)
-	bytes[6] = (bytes[6] & 0x0f) | 0x40 // 版本 4
-	bytes[8] = (bytes[8] & 0x3f) | 0x80 // 变体
+	bytes[6] = (bytes[6] & 0x0f) | 0x40 // version 4
+	bytes[8] = (bytes[8] & 0x3f) | 0x80 // variant
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
 }
@@ -270,7 +270,9 @@ var (
 // Init initializes the configuration system with the specified file path.
 // If the file doesn't exist, a default configuration is created.
 func Init(path string) error {
+	cfgLock.Lock()
 	cfgPath = path
+	cfgLock.Unlock()
 	return Load()
 }
 
@@ -346,11 +348,13 @@ func Load() error {
 	return nil
 }
 
-// saveLocked persists cfg to disk. Caller MUST already hold cfgLock.
-// This is identical to Save() (which does not take the lock either) but is named
-// distinctly so call sites that already hold cfgLock are explicit about it.
+// saveLocked persists cfg to disk. Caller MUST already hold cfgLock (write lock).
 func saveLocked() error {
-	return Save()
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(cfgPath, data, 0600)
 }
 
 // newUUID returns a UUID v4 string. Defined here to avoid pulling extra deps in this file.
@@ -359,7 +363,9 @@ func newUUID() string {
 }
 
 // Save persists the current configuration to the JSON file.
-// Uses indented formatting for human readability.
+// Must be called while holding cfgLock (write). Most callers obtain the lock
+// before mutating cfg and then call Save() at the end of the locked section.
+// saveLocked() is an alias for call sites where the naming makes the invariant explicit.
 func Save() error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -1074,7 +1080,7 @@ type ThinkingConfig struct {
 	ClaudeFormat string `json:"claudeFormat"` // Output format for Claude-compatible responses
 }
 
-// GetThinkingConfig 获取 thinking 配置
+// GetThinkingConfig returns the current thinking mode configuration.
 func GetThinkingConfig() ThinkingConfig {
 	cfgLock.RLock()
 	defer cfgLock.RUnlock()
@@ -1099,7 +1105,7 @@ func GetThinkingConfig() ThinkingConfig {
 	}
 }
 
-// UpdateThinkingConfig 更新 thinking 配置
+// UpdateThinkingConfig updates and persists the thinking mode configuration.
 func UpdateThinkingConfig(suffix, openaiFormat, claudeFormat string) error {
 	cfgLock.Lock()
 	defer cfgLock.Unlock()
@@ -1109,7 +1115,7 @@ func UpdateThinkingConfig(suffix, openaiFormat, claudeFormat string) error {
 	return Save()
 }
 
-// GetPreferredEndpoint 获取首选端点配置
+// GetPreferredEndpoint returns the preferred endpoint setting.
 func GetPreferredEndpoint() string {
 	cfgLock.RLock()
 	defer cfgLock.RUnlock()
@@ -1119,7 +1125,7 @@ func GetPreferredEndpoint() string {
 	return cfg.PreferredEndpoint
 }
 
-// UpdatePreferredEndpoint 更新首选端点配置
+// UpdatePreferredEndpoint updates and persists the preferred endpoint setting.
 func UpdatePreferredEndpoint(endpoint string) error {
 	cfgLock.Lock()
 	defer cfgLock.Unlock()
@@ -1145,14 +1151,14 @@ func UpdateEndpointFallback(enabled bool) error {
 	return Save()
 }
 
-// GetProxyURL 获取出站代理地址
+// GetProxyURL returns the configured outbound proxy URL.
 func GetProxyURL() string {
 	cfgLock.RLock()
 	defer cfgLock.RUnlock()
 	return cfg.ProxyURL
 }
 
-// UpdateProxySettings 更新出站代理配置
+// UpdateProxySettings updates and persists the outbound proxy configuration.
 func UpdateProxySettings(proxyURL string) error {
 	cfgLock.Lock()
 	defer cfgLock.Unlock()

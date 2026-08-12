@@ -6,7 +6,7 @@
 
 将 Kiro 账号转换为 OpenAI / Anthropic 兼容的 API 服务。
 
-[English](README.md) | 中文 | [Tiếng Việt](README_VI.md)
+[English](README.md) | 中文 | [Tiếng Việt](README_VI.md) | [한국어](README_KO.md)
 
 如果这个项目帮到了你，欢迎点个 Star 支持一下。
 
@@ -16,7 +16,7 @@
 - 多账号池轮询负载均衡
 - 自动 Token 刷新、SSE 流式输出、Web 管理面板
 - 多种认证方式：AWS Builder ID、IAM Identity Center (企业 SSO)、Microsoft 企业 SSO、SSO Token、本地缓存、凭证 JSON、Kiro API Key
-- 用量追踪、账号导入导出、中英越三语
+- 用量追踪、账号导入导出、中英越韩四语
 - 支持设置出站代理（SOCKS5 / HTTP）
 
 ## 快速开始
@@ -24,7 +24,7 @@
 ### Docker Compose（推荐）
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 mkdir -p data
 docker-compose up -d
@@ -39,13 +39,13 @@ docker run -d \
   -e ADMIN_PASSWORD=your_secure_password \
   -v /path/to/data:/app/data \
   --restart unless-stopped \
-  ghcr.io/quorinex/kiro-go:latest
+  ghcr.io/wknight1/kiro-go:latest
 ```
 
 ### 源码编译
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 go build -o kiro-go .
 ./kiro-go

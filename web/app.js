@@ -11,10 +11,10 @@
     localStorage.removeItem('admin_login_time');
   }
   let password = sessionStorage.getItem('admin_password') || localStorage.getItem('admin_password') || '';
-  const supportedLangs = ['zh', 'en', 'vi'];
+  const supportedLangs = ['zh', 'en', 'vi', 'ko'];
   let currentLang = localStorage.getItem('kiro_lang') || 'zh';
   if (!supportedLangs.includes(currentLang)) currentLang = 'zh';
-  const dict = { en: null, zh: null, vi: null };
+  const dict = { en: null, zh: null, vi: null, ko: null };
   let accountsData = [];
   const selectedAccounts = new Set();
   let filterKeyword = '';
@@ -3025,7 +3025,7 @@
       if (!currentVersion) await loadVersion();
       const current = currentVersion.replace(/^v/i, '');
       if (!current) throw new Error('Current version missing');
-      const res = await fetch('https://raw.githubusercontent.com/Quorinex/Kiro-Go/main/version.json?t=' + Date.now());
+      const res = await fetch('https://raw.githubusercontent.com/wknight1/Kiro-Go/main/version.json?t=' + Date.now());
       if (!res.ok) throw new Error('Fetch failed');
       const d = await res.json();
       const latest = (d.version || '').replace(/^v/i, '');

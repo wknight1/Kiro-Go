@@ -6,7 +6,7 @@
 
 Chuyển tài khoản Kiro thành dịch vụ API tương thích OpenAI / Anthropic.
 
-[English](README.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md)
+[English](README.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md) | [한국어](README_KO.md)
 
 Nếu dự án này hữu ích với bạn, một Star sẽ rất có ý nghĩa.
 
@@ -16,7 +16,7 @@ Nếu dự án này hữu ích với bạn, một Star sẽ rất có ý nghĩa.
 - Pool nhiều tài khoản với cân bằng tải round-robin
 - Tự làm mới token, SSE streaming, bảng quản trị Web
 - Nhiều cách xác thực: AWS Builder ID, IAM Identity Center (Enterprise SSO), Microsoft Enterprise SSO, SSO Token, cache cục bộ, credentials JSON, Kiro API Key
-- Theo dõi mức dùng, nhập/xuất tài khoản, đa ngôn ngữ (CN / EN / VI)
+- Theo dõi mức dùng, nhập/xuất tài khoản, đa ngôn ngữ (CN / EN / VI / KO)
 - Hỗ trợ cấu hình proxy ra ngoài (SOCKS5 / HTTP)
 
 ## Bắt đầu nhanh
@@ -24,7 +24,7 @@ Nếu dự án này hữu ích với bạn, một Star sẽ rất có ý nghĩa.
 ### Docker Compose (Khuyến nghị)
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 mkdir -p data
 docker-compose up -d
@@ -39,13 +39,13 @@ docker run -d \
   -e ADMIN_PASSWORD=your_secure_password \
   -v /path/to/data:/app/data \
   --restart unless-stopped \
-  ghcr.io/quorinex/kiro-go:latest
+  ghcr.io/wknight1/kiro-go:latest
 ```
 
 ### Build từ mã nguồn
 
 ```bash
-git clone https://github.com/Quorinex/Kiro-Go.git
+git clone https://github.com/wknight1/Kiro-Go.git
 cd Kiro-Go
 go build -o kiro-go .
 ./kiro-go

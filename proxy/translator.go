@@ -38,7 +38,7 @@ var modelAliases = []modelMapping{
 // (claude-sonnet-4-20250514) are not accidentally rewritten.
 var claudeVersionPattern = regexp.MustCompile(`claude-(opus|sonnet|haiku)-(\d+)-(\d{1,2})\b`)
 
-// Thinking 模式提示
+// thinkingPrompt is the system prompt injected when thinking mode is active.
 const ThinkingModePrompt = `<thinking_mode>enabled</thinking_mode>
 <max_thinking_length>200000</max_thinking_length>`
 
@@ -117,7 +117,7 @@ func MapModel(model string) string {
 	return mapped
 }
 
-// ==================== Claude API 类型 ====================
+// ==================== Claude API Types ====================
 
 type ClaudeRequest struct {
 	Model       string                `json:"model"`
@@ -197,7 +197,7 @@ type ClaudeUsage struct {
 	CacheCreation            *ClaudeCacheCreationUsage `json:"cache_creation,omitempty"`
 }
 
-// ==================== Claude -> Kiro 转换 ====================
+// ==================== Claude → Kiro Conversion ====================
 
 const maxToolDescLen = 10237
 
@@ -205,10 +205,10 @@ func ClaudeToKiro(req *ClaudeRequest, thinking bool) *KiroPayload {
 	modelID := MapModel(req.Model)
 	origin := "AI_EDITOR"
 
-	// 提取系统提示
+	// Extract system prompt
 	systemPrompt := buildClaudeSystemPrompt(req.System, thinking)
 
-	// 构建历史消息
+	// Build conversation history
 	history := make([]KiroHistoryMessage, 0)
 	var currentContent string
 	var currentImages []KiroImage
@@ -287,8 +287,8 @@ func ClaudeToKiro(req *ClaudeRequest, thinking bool) *KiroPayload {
 		history = sanitizeKiroHistory(history, nil)
 	}
 
-	// 构建最终内容。工具结果既保留结构化配对，也携带可读文本；
-	// 同一消息带有图片时，图片占位文本不能覆盖工具结果内容。
+	// Build final content. Tool results keep both structural pairing and readable text;
+	// when the same message contains images, the image placeholder must not overwrite tool result content.
 	finalContent := currentContent
 	if len(currentToolResults) > 0 {
 		finalContent = joinHistoryText(finalContent, buildToolResultsContinuation(currentToolResults))
@@ -301,10 +301,10 @@ func ClaudeToKiro(req *ClaudeRequest, thinking bool) *KiroPayload {
 		}
 	}
 
-	// 转换工具
+	// Convert tools
 	kiroTools, toolNameMap := convertClaudeTools(req.Tools)
 
-	// 构建 payload
+	// Build payload
 	payload := &KiroPayload{}
 	payload.ToolNameMap = toolNameMap
 	payload.ConversationState.ChatTriggerType = "MANUAL"
@@ -865,7 +865,7 @@ func hasKiroWebSearchTool(tools []KiroToolWrapper) bool {
 	return false
 }
 
-// ensureObjectSchema 确保工具 schema 顶层是 object，并清理 Kiro 不接受的字段。
+// ensureObjectSchema ensures the tool schema top level is an object and removes fields Kiro does not accept.
 func ensureObjectSchema(schema interface{}) interface{} {
 	m, ok := schema.(map[string]interface{})
 	if !ok {
@@ -902,11 +902,11 @@ func cloneSchemaValue(v interface{}) interface{} {
 	}
 }
 
-// cleanSchema 递归清理会导致 Kiro 400 的 schema 字段。
+// cleanSchema recursively removes schema fields that cause Kiro to return HTTP 400.
 func cleanSchema(m map[string]interface{}) {
 	delete(m, "additionalProperties")
 
-	// required 必须是非空数组，否则 Kiro 会报 Improperly formed request。
+	// required must be a non-empty array; otherwise Kiro returns "Improperly formed request".
 	if req, exists := m["required"]; exists {
 		switch arr := req.(type) {
 		case nil:
@@ -992,7 +992,7 @@ func shortenToolName(name string) string {
 	return name[:64]
 }
 
-// ==================== Kiro -> Claude 转换 ====================
+// ==================== Kiro → Claude Conversion ====================
 
 func mapClaudeStopReason(reason string, toolCount int) string {
 	if toolCount > 0 {
@@ -1072,7 +1072,7 @@ func mapOpenAIFinishReason(reason string, toolCount int) string {
 	}
 }
 
-// ==================== OpenAI API 类型 ====================
+// ==================== OpenAI API Types ====================
 
 type OpenAIRequest struct {
 	Model       string          `json:"model"`
@@ -1178,13 +1178,13 @@ type OpenAIUsage struct {
 	TotalTokens      int `json:"total_tokens"`
 }
 
-// ==================== OpenAI -> Kiro 转换 ====================
+// ==================== OpenAI → Kiro Conversion ====================
 
 func OpenAIToKiro(req *OpenAIRequest, thinking bool) *KiroPayload {
 	modelID := MapModel(req.Model)
 	origin := "AI_EDITOR"
 
-	// 提取系统提示
+	// Extract system prompt
 	var systemPrompt string
 	var nonSystemMessages []OpenAIMessage
 
@@ -1198,12 +1198,12 @@ func OpenAIToKiro(req *OpenAIRequest, thinking bool) *KiroPayload {
 		}
 	}
 
-	// 如果启用 thinking 模式，注入 thinking 提示
+	// Inject thinking prompt when thinking mode is enabled
 	if thinking {
 		systemPrompt = ThinkingModePrompt + "\n\n" + systemPrompt
 	}
 
-	// 构建历史消息
+	// Build conversation history
 	history := make([]KiroHistoryMessage, 0)
 	var currentContent string
 	var currentImages []KiroImage
@@ -1273,7 +1273,7 @@ func OpenAIToKiro(req *OpenAIRequest, thinking bool) *KiroPayload {
 				Status:    "success",
 			})
 
-			// 检查下一条是否还是 tool
+			// Check if the next message is also a tool message
 			nextIdx := i + 1
 			if nextIdx >= len(nonSystemMessages) || nonSystemMessages[nextIdx].Role != "tool" {
 				if !isLast {
@@ -1328,8 +1328,8 @@ func OpenAIToKiro(req *OpenAIRequest, thinking bool) *KiroPayload {
 	} else {
 		history = sanitizeKiroHistory(history, nil)
 	}
-	// 构建最终内容。工具结果既保留结构化配对，也携带可读文本；
-	// 同一消息带有图片时，图片占位文本不能覆盖工具结果内容。
+	// Build final content. Tool results keep both structural pairing and readable text;
+	// when the same message contains images, the image placeholder must not overwrite tool result content.
 	finalContent := currentContent
 	if len(currentToolResults) > 0 {
 		finalContent = joinHistoryText(finalContent, buildToolResultsContinuation(currentToolResults))
@@ -1342,10 +1342,10 @@ func OpenAIToKiro(req *OpenAIRequest, thinking bool) *KiroPayload {
 		}
 	}
 
-	// 转换工具
+	// Convert tools
 	kiroTools := convertOpenAITools(req.Tools)
 
-	// 构建 payload
+	// Build payload
 	payload := &KiroPayload{}
 	payload.ConversationState.ChatTriggerType = "MANUAL"
 	payload.ConversationState.ConversationID = buildConversationID(modelID, systemPrompt, firstOpenAIConversationAnchor(nonSystemMessages))
@@ -2073,7 +2073,7 @@ func parseBase64Image(data, format string) *KiroImage {
 		format = "jpeg"
 	}
 
-	// 验证 base64
+	// Validate base64 encoding
 	if _, err := base64.StdEncoding.DecodeString(data); err != nil {
 		if _, errRaw := base64.RawStdEncoding.DecodeString(data); errRaw != nil {
 			if _, errURL := base64.URLEncoding.DecodeString(data); errURL != nil {
@@ -2124,7 +2124,7 @@ func convertOpenAITools(tools []OpenAITool) []KiroToolWrapper {
 	return result
 }
 
-// ==================== Kiro -> OpenAI 转换 ====================
+// ==================== Kiro → OpenAI Conversion ====================
 
 func KiroToOpenAIResponse(content string, toolUses []KiroToolUse, inputTokens, outputTokens int, model string) *OpenAIResponse {
 	msg := OpenAIMessage{
@@ -2168,7 +2168,7 @@ func KiroToOpenAIResponse(content string, toolUses []KiroToolUse, inputTokens, o
 	}
 }
 
-// extractThinkingFromContent 从内容中提取 <thinking> 标签内的内容
+// extractThinkingFromContent extracts the content inside <thinking> tags from a response.
 func extractThinkingFromContent(content string) (string, string) {
 	var reasoning string
 	result := content
@@ -2184,18 +2184,18 @@ func extractThinkingFromContent(content string) (string, string) {
 		}
 		end += start
 
-		// 提取 thinking 内容
+		// Extract thinking content
 		thinkingContent := result[start+10 : end]
 		reasoning += thinkingContent
 
-		// 从结果中移除 thinking 标签
+		// Remove thinking tags from result
 		result = result[:start] + result[end+11:]
 	}
 
 	return strings.TrimSpace(result), reasoning
 }
 
-// KiroToOpenAIResponseWithReasoning 带 reasoning_content 的 OpenAI 响应
+// KiroToOpenAIResponseWithReasoning builds an OpenAI response with reasoning_content.
 func KiroToOpenAIResponseWithReasoning(content, reasoningContent string, toolUses []KiroToolUse, inputTokens, outputTokens int, model, thinkingFormat, upstreamStopReason string) map[string]interface{} {
 	finishReason := mapOpenAIFinishReason(upstreamStopReason, len(toolUses))
 
@@ -2219,7 +2219,7 @@ func KiroToOpenAIResponseWithReasoning(content, reasoningContent string, toolUse
 		}
 		message["tool_calls"] = toolCalls
 	} else {
-		// 根据配置格式化 thinking 输出
+		// Format thinking output according to configuration
 		if reasoningContent != "" {
 			switch thinkingFormat {
 			case "thinking":

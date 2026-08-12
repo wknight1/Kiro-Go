@@ -141,6 +141,9 @@ func kiroProfileRegionCandidates(account *config.Account) []string {
 		// Profile ARN is authoritative. Account.Region is the authentication
 		// region and may not host an Amazon Q Developer profile.
 		add(regionFromProfileArn(account.ProfileArn))
+		// Also probe the account's auth region — for IAM Identity Center accounts
+		// the auth region and profile region are often the same (e.g. ap-northeast-2).
+		add(account.Region)
 	}
 	for _, region := range defaultKiroProfileRegions {
 		add(region)
@@ -148,7 +151,7 @@ func kiroProfileRegionCandidates(account *config.Account) []string {
 	return candidates
 }
 
-// GetUsageLimits 获取账户使用量和订阅信息
+// GetUsageLimits fetches the account usage and subscription information.
 func GetUsageLimits(account *config.Account) (*UsageLimitsResponse, error) {
 	if err := ensureRestProfileArn(account); err != nil {
 		return nil, fmt.Errorf("resolve profileArn: %w", err)
@@ -183,7 +186,7 @@ func GetUsageLimits(account *config.Account) (*UsageLimitsResponse, error) {
 	return &result, nil
 }
 
-// GetUserInfo 获取用户信息
+// GetUserInfo fetches user profile information from the Kiro API.
 func GetUserInfo(account *config.Account) (*UserInfoResponse, error) {
 	url := regionalizeURL(fmt.Sprintf("%s/GetUserInfo", kiroRestAPIBase), account)
 
@@ -214,7 +217,7 @@ func GetUserInfo(account *config.Account) (*UserInfoResponse, error) {
 	return &result, nil
 }
 
-// ListAvailableModels 获取可用模型列表
+// ListAvailableModels fetches the list of available models for an account.
 func ListAvailableModels(account *config.Account) ([]ModelInfo, error) {
 	if err := ensureRestProfileArn(account); err != nil {
 		return nil, fmt.Errorf("resolve profileArn: %w", err)
@@ -658,19 +661,19 @@ func setKiroHeaders(req *http.Request, account *config.Account) {
 	applyKiroBaseHeaders(req, account, headerValues)
 }
 
-// RefreshAccountInfo 刷新账户信息（使用量、订阅等）
+// RefreshAccountInfo refreshes account info (usage, subscription, etc.).
 func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 	info := &config.AccountInfo{
 		LastRefresh: time.Now().Unix(),
 	}
 
-	// 获取使用量和订阅信息
+	// Fetch usage and subscription info
 	usage, err := GetUsageLimits(account)
 	if err != nil {
-		// 检测封禁状态
+		// Detect ban status
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "TEMPORARILY_SUSPENDED") {
-			// 账户被暂时封禁，自动禁用并标记封禁状态
+			// Account is temporarily banned; auto-disable and record ban status
 			logger.Warnf("[RefreshAccountInfo] Account %s is temporarily suspended: %v", account.Email, err)
 
 			if updateErr := config.SetAccountBanStatus(
@@ -684,7 +687,7 @@ func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 			return nil, fmt.Errorf("Account suspended: %w", err)
 		} else if strings.Contains(errMsg, "403") || strings.Contains(errMsg, "401") ||
 			strings.Contains(errMsg, "invalid") || strings.Contains(errMsg, "expired") {
-			// Token 相关错误，可能需要重新认证
+			// Token-related error; may require re-authentication
 			logger.Warnf("[RefreshAccountInfo] Authentication error for %s: %v", account.Email, err)
 
 			if updateErr := config.SetAccountBanStatus(
@@ -699,7 +702,7 @@ func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 		return nil, fmt.Errorf("GetUsageLimits: %w", err)
 	}
 
-	// 如果成功获取信息，清除封禁状态（如果之前被标记）
+	// Clear ban status on success (if previously marked)
 	if account.BanStatus != "" && account.BanStatus != "ACTIVE" {
 		logger.Infof("[RefreshAccountInfo] Account %s is now active, clearing ban status", account.Email)
 
@@ -708,15 +711,15 @@ func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 		}
 	}
 
-	// 解析用户信息
+	// Parse user info
 	if usage.UserInfo != nil {
 		info.Email = usage.UserInfo.Email
 		info.UserId = usage.UserInfo.UserId
 	}
 
-	// 解析订阅信息
+	// Parse subscription info
 	if usage.SubscriptionInfo != nil {
-		// 优先从 SubscriptionTitle 或 SubscriptionName 解析类型
+		// Prefer SubscriptionTitle or SubscriptionName for type parsing
 		titleOrName := usage.SubscriptionInfo.SubscriptionTitle
 		if titleOrName == "" {
 			titleOrName = usage.SubscriptionInfo.SubscriptionName
@@ -736,7 +739,7 @@ func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 			info.SubscriptionType)
 	}
 
-	// 解析使用量
+	// Parse usage data
 	if len(usage.UsageBreakdownList) > 0 {
 		breakdown := usage.UsageBreakdownList[0]
 		info.UsageCurrent = breakdown.CurrentUsage
@@ -746,7 +749,7 @@ func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 		}
 	}
 
-	// 解析重置日期
+	// Parse reset date
 	if usage.NextDateReset != "" {
 		if ts, err := usage.NextDateReset.Int64(); err == nil && ts > 0 {
 			info.NextResetDate = time.Unix(ts, 0).Format("2006-01-02")
@@ -755,7 +758,7 @@ func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 		}
 	}
 
-	// 解析试用配额信息
+	// Parse trial quota info
 	if len(usage.UsageBreakdownList) > 0 {
 		breakdown := usage.UsageBreakdownList[0]
 		if breakdown.FreeTrialInfo != nil {
@@ -766,7 +769,7 @@ func RefreshAccountInfo(account *config.Account) (*config.AccountInfo, error) {
 			}
 			info.TrialStatus = breakdown.FreeTrialInfo.FreeTrialStatus
 
-			// 解析试用到期时间
+			// Parse trial expiry time
 			if breakdown.FreeTrialInfo.FreeTrialExpiry != "" {
 				if ts, err := breakdown.FreeTrialInfo.FreeTrialExpiry.Int64(); err == nil && ts > 0 {
 					info.TrialExpiresAt = ts
@@ -794,7 +797,7 @@ func parseSubscriptionType(raw string) string {
 	return "FREE"
 }
 
-// 响应结构体
+// Response types
 type UsageLimitsResponse struct {
 	UsageBreakdownList []UsageBreakdown  `json:"usageBreakdownList"`
 	NextDateReset      json.Number       `json:"nextDateReset"`
