@@ -27,18 +27,18 @@ import (
 )
 
 func main() {
-	// 配置文件路径，支持环境变量覆盖
+	// CONFIG_PATH env var overrides default
 	configPath := "data/config.json"
 	if envPath := os.Getenv("CONFIG_PATH"); envPath != "" {
 		configPath = envPath
 	}
 
-	// 确保数据目录存在
+	// Ensure data directory exists
 	if err := os.MkdirAll(filepath.Dir(configPath), 0755); err != nil {
 		log.Fatalf("Failed to create data directory: %v", err)
 	}
 
-	// 加载配置
+	// Load configuration
 	if err := config.Init(configPath); err != nil {
 		log.Fatalf("Failed to load config: %v", err)
 	}
@@ -46,18 +46,18 @@ func main() {
 	// Initialize log level: LOG_LEVEL env var takes priority over config, defaulting to "info".
 	logger.Init(config.GetLogLevel())
 
-	// 环境变量覆盖密码
+	// ADMIN_PASSWORD env var overrides config password
 	if envPassword := os.Getenv("ADMIN_PASSWORD"); envPassword != "" {
 		config.SetPassword(envPassword)
 	}
 
-	// 初始化账号池
+	// Initialize account pool
 	pool.GetPool()
 
-	// 创建 HTTP 处理器（包含后台刷新任务）
+	// Create HTTP handler (includes background refresh goroutines)
 	handler := proxy.NewHandler()
 
-	// 启动服务器
+	// Start HTTP server
 	addr := fmt.Sprintf("%s:%d", config.GetHost(), config.GetPort())
 	logger.Infof("Kiro-Go starting on http://%s (log level: %s)", addr, logger.LevelName(logger.GetLevel()))
 	logger.Infof("Admin panel: http://%s/admin", addr)
