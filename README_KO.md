@@ -6,7 +6,7 @@
 
 Kiro 계정을 OpenAI / Anthropic 호환 API 서비스로 변환합니다.
 
-[English](README.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md) | [한국어](README_KO.md)
+[한국어](README.md) | [English](README_EN.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md)
 
 이 프로젝트가 도움이 되셨다면 Star를 눌러주세요 ⭐
 

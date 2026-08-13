@@ -6,7 +6,7 @@
 
 Chuyển tài khoản Kiro thành dịch vụ API tương thích OpenAI / Anthropic.
 
-[English](README.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md) | [한국어](README_KO.md)
+[한국어](README.md) | [English](README_EN.md) | [中文](README_CN.md) | [Tiếng Việt](README_VI.md)
 
 Nếu dự án này hữu ích với bạn, một Star sẽ rất có ý nghĩa.
 
